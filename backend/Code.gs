@@ -164,6 +164,8 @@ function addSpan(t0, Y, Mo, D, H) {                      // calendar years + mon
 }
 function hideOn() { const f = find('Settings', 'key', 'msgHide'); return !!f && String(f.o.value) === '1'; }          // is the whole MESSAGES section hidden from the site? (nothing is deleted)
 function setHide(on) { const f = find('Settings', 'key', 'msgHide'), v = on ? '1' : '0'; if (f) setRow('Settings', f.row, { value: v }); else put('Settings', { key: 'msgHide', value: v }); }
+function admHideOn() { const f = find('Settings', 'key', 'admMsgHide'); return !!f && String(f.o.value) === '1'; }      // has the founder allowed ADMINS to hide / show the whole messages section?
+function setAdmHide(on) { const f = find('Settings', 'key', 'admMsgHide'), v = on ? '1' : '0'; if (f) setRow('Settings', f.row, { value: v }); else put('Settings', { key: 'admMsgHide', value: v }); }
 function setLock(on) { const f = find('Settings', 'key', 'msgLock'), v = on ? '1' : '0'; if (f) setRow('Settings', f.row, { value: v }); else put('Settings', { key: 'msgLock', value: v }); }
 
 /* ---------- the cache: a handful of FIXED entries, overwritten in place (the cache is limited to 1000 entries in total, so nothing here may grow with traffic) ----------
@@ -574,7 +576,7 @@ const ACT = {
     put('AdminVisits', { date: now, deviceId: devId(d.dev), link: link, deviceType: type, platform: platform, browser: browser, userAgent: ua });
     return out({ ok: 1 });
   },
-  auth(d) { const s = adminState(d.key); return out(s === 'ok' ? { ok: 1, role: role(d.key), locked: lockOn() ? 1 : 0, hidden: hideOn() ? 1 : 0 } : { ok: 0, error: s }); },
+  auth(d) { const s = adminState(d.key); return out(s === 'ok' ? { ok: 1, role: role(d.key), locked: lockOn() ? 1 : 0, hidden: hideOn() ? 1 : 0, ahide: admHideOn() ? 1 : 0 } : { ok: 0, error: s }); },
   bancheck(d) {                                            // anyone: "is THIS device blocked right now?" (the page asks before it uploads a heavy photo)
     const dv = devId(d.dev), m = banOf(dv, 'msg'), p = banOf(dv, 'photo');
     return out({ ok: 1, now: Date.now(), msg: m ? banInfo(m, 'msg') : null, photo: p ? banInfo(p, 'photo') : null, posted: hasPosted(dv) ? 1 : 0 });      // posted = this device already used its one message
@@ -613,12 +615,19 @@ const ACT = {
       .sort((a, b) => a.until - b.until);
     return out({ ok: 1, now: now, bans: list });
   },
-  msghide(d) {                                             // FOUNDER ONLY: hide / show the whole MESSAGES section on the site (all messages stay stored)
+  msghide(d) {                                             // FOUNDER, or an ADMIN while the founder allows it (admhideperm): hide / show the whole MESSAGES section on the site (all messages stay stored)
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
-    if (role(d.key) !== 'founder') return out({ ok: 0, error: 'key' });
+    if (role(d.key) !== 'founder' && !admHideOn()) return out({ ok: 0, error: 'perm', ahide: 0 });
     const on = d.on === true || d.on === 1 || d.on === '1';
     setHide(on);
     return out({ ok: 1, hidden: on ? 1 : 0 });
+  },
+  admhideperm(d) {                                         // FOUNDER ONLY: let admins hide / show the messages section (on) or take that power back (off)
+    const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
+    if (role(d.key) !== 'founder') return out({ ok: 0, error: 'key' });
+    const on = d.on === true || d.on === 1 || d.on === '1';
+    setAdmHide(on);
+    return out({ ok: 1, ahide: on ? 1 : 0 });
   },
   msglock(d) {                                             // admin or founder: pause / resume messages from visitors (staff can still post)
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });

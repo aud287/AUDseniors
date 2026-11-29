@@ -1424,7 +1424,7 @@ dialog.vw.solo .vw-fl,dialog.vw.solo .vw-modes,dialog.vw.solo .vw-auto,dialog.vw
 .rpl svg{width:12px;height:12px;vertical-align:-1.5px;opacity:.85}
 .rpl-h{display:block;font:700 11.5px/1.5 'DM Sans',var(--ar),sans-serif;color:var(--wine)}
 .rpl-h b{font-weight:800}
-.rpl-t{display:block;margin-top:2px;font:500 11.5px/1.6 'DM Sans',var(--ar),sans-serif;color:var(--ink);opacity:.85;white-space:pre-line;overflow-wrap:anywhere;text-align:start}      /* the whole message that is being answered, same small size */
+.rpl-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;margin-top:2px;font:500 11.5px/1.6 'DM Sans',var(--ar),sans-serif;color:var(--ink);opacity:.85;white-space:normal;overflow-wrap:anywhere;text-align:start}      /* the whole message that is being answered, same small size */
 .adm .msg .rpl{width:calc(100% - 40px)}
 .rpc{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px 0 7px;border-radius:99px;border:1px solid #8f244030;background:#8f24400f;color:var(--wine);font:700 12px/1 'DM Sans',sans-serif;cursor:default;animation:rxPop .35s var(--e) backwards}
 .rpc svg{width:13px;height:13px}

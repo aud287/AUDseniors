@@ -522,7 +522,9 @@ async function goMsg(id){const q='.msg[data-id="'+String(id).replace(/"/g,'')+'"
   w.scrollTo({left:to,behavior:sm})}      // the row scrolls sideways, so only the page itself needs to move up / down                                          // ... and where it will be once the box has scrolled
  scrollBy({top:top+c.offsetHeight/2-innerHeight/2,behavior:sm});
  c.classList.remove('flash');void c.offsetWidth;c.classList.add('flash');setTimeout(()=>c.classList.remove('flash'),1900)}
-function replyLine(m){const b=el('button','rpl'),h=el('span','rpl-h'),n=el('bdi'),o=msgById(m.reply),full=clean(o?o.message:m.rtext,240);      // the WHOLE message being answered (the live original when it is loaded, otherwise the copy saved with the reply)
+/* the quoted note is only a hint: about 80 characters on two lines (a tap on it jumps to the full note) */
+function replyPreview(t){const a=[...String(t||'').replace(/\s+/g,' ').trim()];if(a.length<=80)return a.join('');let c=a.slice(0,80).join('');const k=c.lastIndexOf(' ');if(k>55)c=c.slice(0,k);return c.replace(/[\s.,;:،؛-]+$/,'')+'…'}
+function replyLine(m){const b=el('button','rpl'),h=el('span','rpl-h'),n=el('bdi'),o=msgById(m.reply),full=replyPreview(o?o.message:m.rtext);      // the WHOLE message being answered (the live original when it is loaded, otherwise the copy saved with the reply)
  b.type='button';b.setAttribute('aria-label','Go to the message this replies to');
  n.append(el('b','',clean(m.rname,30)||'Anonymous'));h.append(icoReply(),document.createTextNode(' Reply to '),n);b.append(h);
  if(full){const t=el('span','rpl-t',full);t.dir='auto';b.append(t)}
@@ -619,12 +621,18 @@ function msgForm(){const f=$('#mf');if(!f)return;const stop=MLOCK&&!ADM,note=$('
  note.hidden=!note.childNodes.length;
  if(bar){bar.hidden=!ADM;$('#mlock').hidden=!ADM;$('#mlockst').textContent=MLOCK?'Visitor messages are PAUSED':'Visitor messages are open';$('#mlock').textContent=MLOCK?'▶ RESUME VISITOR MESSAGES':'⏸ PAUSE VISITOR MESSAGES';bar.classList.toggle('off',MLOCK)}msgHideApply();postedApply()}
 /* ---- show / hide the whole MESSAGES section. Visitors see nothing at all (section + menu link gone); staff still see it, marked, so they can switch it back. Nothing is deleted. ---- */
-function msgHideApply(){const s=$('#messages'),l=$('#nvmsg'),FD=ADM&&ROLE=='founder',hid=MHIDE&&!FD;if(s){s.hidden=hid;s.classList.toggle('mhid',MHIDE&&FD)}if(l)l.hidden=hid;const b=$('#mhide');if(b){b.hidden=!FD;b.textContent=MHIDE?'👁 SHOW MESSAGES ON SITE':'🙈 HIDE MESSAGES FROM SITE'}
+function msgHideApply(){const s=$('#messages'),l=$('#nvmsg'),FD=ADM&&(ROLE=='founder'||AHIDE),hid=MHIDE&&!FD;      /* the founder, and the admins the founder allowed, control this section */
+ if(s){s.hidden=hid;s.classList.toggle('mhid',MHIDE&&FD)}if(l)l.hidden=hid;const b=$('#mhide');if(b){b.hidden=!FD;b.textContent=MHIDE?'👁 SHOW MESSAGES ON SITE':'🙈 HIDE MESSAGES FROM SITE'}
+ const ap=$('#ahp');if(ap){ap.hidden=!(ADM&&ROLE=='founder');ap.textContent=AHIDE?'👥 ADMINS CAN HIDE / SHOW MESSAGES: ON':'👥 ADMINS CAN HIDE / SHOW MESSAGES: OFF'}
  const bar=$('#mlockbar');if(bar)bar.classList.toggle('mhidden',MHIDE)}
-$('#mhide').onclick=async()=>{if(!ADM||ROLE!=='founder')return;const b=$('#mhide'),want=!MHIDE;b.disabled=true;
+$('#mhide').onclick=async()=>{if(!ADM||!(ROLE=='founder'||AHIDE))return;const b=$('#mhide'),want=!MHIDE;b.disabled=true;
  const r=await api({action:'msghide',key:ADK,on:want});b.disabled=false;
- if(!r.ok&&!r.demo){toast(r.error=='action'?'Update Code.gs and redeploy it first.':errText(r.error));return}
+ if(!r.ok&&!r.demo){if(r.error=='perm'){AHIDE=false;msgHideApply()}toast(r.error=='action'?'Update Code.gs and redeploy it first.':errText(r.error));return}
  MHIDE=r.demo?want:!!r.hidden;msgHideApply();toast(MHIDE?'Messages section is hidden from visitors.':'Messages section is visible again.')};
+$('#ahp').onclick=async()=>{if(!ADM||ROLE!=='founder')return;const b=$('#ahp'),want=!AHIDE;b.disabled=true;
+ const r=await api({action:'admhideperm',key:ADK,on:want});b.disabled=false;
+ if(!r.ok&&!r.demo){toast(r.error=='action'?'Update Code.gs and redeploy it first.':errText(r.error));return}
+ AHIDE=r.demo?want:!!r.ahide;msgHideApply();toast(AHIDE?'Admins can now hide / show the messages section.':'Only you can hide / show the messages section.')};
 $('#mlock').onclick=async()=>{if(!ADM)return;const b=$('#mlock'),want=!MLOCK;b.disabled=true;
  const r=await api({action:'msglock',key:ADK,on:want});b.disabled=false;
  if(!r.ok&&!r.demo){toast(r.error=='action'?'Update Code.gs and redeploy it first.':errText(r.error));return}
@@ -850,7 +858,7 @@ const CID=(()=>{try{let c=sessionStorage.getItem('cid');if(!c){c=Math.random().t
    Every request has a time limit (a hung request can never freeze a button) and every write carries a request id (rid): the backend performs a request only once,
    so an automatic retry after a slow or dropped answer can never post, love or vote twice. */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function errText(c){return({wait:'Please wait a few seconds before posting again.',image:'That photo could not be used. Try a smaller or different one.',empty:'Please fill in every field.',busy:'The server is busy for a moment. Try again in a few seconds.',locked:'Messages are paused for now · إرسال الرسائل متوقف حاليًا',once:'لقد تركتَ رسالتك بالفعل، فلكل جهاز رسالة واحدة فقط · Your one note is already on the wall.',hiddenmsg:'Show this note to visitors first.',gone:'The message you replied to is no longer there.',refresh:'Please refresh the page (Ctrl+F5) and try again.',key:'The staff key was not accepted. Reopen your admin / founder link.',founder:'Only the founder link can do this.',server:'The server had a problem. Try again in a moment.',net:'Could not reach the server. Check your connection and try again.',badjson:'The backend is not set up correctly. Re-deploy it (README).',many:'A post can hold up to 10 photos.',video:'That video could not be saved. Try another one.',videofile:'That video is too large or not supported. Try a shorter clip.',late:'Too late to add photos to that post. Make a new one.',noauth:'Only the device that made the post can add photos to it.',action:'The backend needs the updated Code.gs (README, section 14).'})[c]||'Could not send. Try again.'}
+function errText(c){return({wait:'Please wait a few seconds before posting again.',image:'That photo could not be used. Try a smaller or different one.',empty:'Please fill in every field.',busy:'The server is busy for a moment. Try again in a few seconds.',locked:'Messages are paused for now · إرسال الرسائل متوقف حاليًا',perm:'The founder has not allowed admins to do this.',once:'لقد تركتَ رسالتك بالفعل، فلكل جهاز رسالة واحدة فقط · Your one note is already on the wall.',hiddenmsg:'Show this note to visitors first.',gone:'The message you replied to is no longer there.',refresh:'Please refresh the page (Ctrl+F5) and try again.',key:'The staff key was not accepted. Reopen your admin / founder link.',founder:'Only the founder link can do this.',server:'The server had a problem. Try again in a moment.',net:'Could not reach the server. Check your connection and try again.',badjson:'The backend is not set up correctly. Re-deploy it (README).',many:'A post can hold up to 10 photos.',video:'That video could not be saved. Try another one.',videofile:'That video is too large or not supported. Try a shorter clip.',late:'Too late to add photos to that post. Make a new one.',noauth:'Only the device that made the post can add photos to it.',action:'The backend needs the updated Code.gs (README, section 14).'})[c]||'Could not send. Try again.'}
 const rid=()=>{const a=new Uint8Array(10);crypto.getRandomValues(a);return[...a].map(x=>(x%36).toString(36)).join('')};
 async function api(b,o){if(!BACKEND.enabled)return{ok:0,demo:1};o=o||{};await DEVP;const tries=o.tries||2,ms=o.timeout||40000,body=JSON.stringify({dev:DEV,...b,cid:CID,rid:b.rid||rid()});let last={ok:0,error:'net'};
  for(let i=0;i<tries;i++){if(i)await sleep(1200*i);
@@ -880,7 +888,7 @@ function build(px,rp){const ph=[...rp.map(vp),...px];if(!ph.length)ph.push(...ME
  ph.forEach((p,i)=>{o.push(p);if(i%3==2&&ev.length)o.push(ev.shift())});return o.concat(ev)}
 /* admin: open  yoursite/#admin  and enter the key. The key is checked by the backend; nothing is unlocked on a wrong key.
    AS = who the admin posts as: 'official' (the site's own page) or 'me' (this device's normal visitor profile) — the two never mix. */
-let ADM=false,ADK='',AS='official',ROLE='',MLOCK=false,MHIDE=false,REPLY=null;postedApply();      // a device that already used its one note never sees the form again.try{AS=sessionStorage.getItem('aud_as')=='me'?'me':'official'}catch(e){}
+let ADM=false,ADK='',AS='official',ROLE='',MLOCK=false,MHIDE=false,AHIDE=false,REPLY=null;postedApply();      // a device that already used its one note never sees the form again.try{AS=sessionStorage.getItem('aud_as')=='me'?'me':'official'}catch(e){}
 /* ---- blocking a device from posting. The browser keeps an anonymous id (DEV); the backend remembers which id wrote each message / photo, so the admin or founder can block it from messages, photos or both, for any span.
    Blocked people can still browse everything; when they try to post they see how long the block is and how much is left. Admin or founder lifts a block early from "BLOCKED DEVICES". ---- */
 const addCal=(t0,Y,M)=>{const d=new Date(t0),day=d.getUTCDate();d.setUTCDate(1);d.setUTCFullYear(d.getUTCFullYear()+Y);d.setUTCMonth(d.getUTCMonth()+M);d.setUTCDate(Math.min(day,new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate()));return d.getTime()};      // same calendar maths as the backend
@@ -957,7 +965,7 @@ async function adminInit(){const want=location.hash=='#founder'?'founder':locati
  if(want)recordAdminVisit(want);
  if(want&&!k)k=prompt(want=='founder'?'Founder key':'Admin key')||'';if(!k)return;
  const r=await api({action:'auth',key:k});
- if(r.ok||r.demo){ADM=true;ADK=k;ROLE=r.role||want||'admin';MLOCK=!!r.locked;MHIDE=!!r.hidden;try{sessionStorage.setItem('adk',k);sessionStorage.setItem('adr',ROLE)}catch(e){}
+ if(r.ok||r.demo){ADM=true;ADK=k;ROLE=r.role||want||'admin';MLOCK=!!r.locked;MHIDE=!!r.hidden;AHIDE=!!r.ahide;try{sessionStorage.setItem('adk',k);sessionStorage.setItem('adr',ROLE)}catch(e){}
   document.body.classList.add('adm');document.body.classList.toggle('founder',ROLE=='founder');msgForm();loadHid();
   toast(r.demo?'Staff mode (demo: connect the Backend link).':ROLE=='founder'?'Founder mode is on.':'Admin mode is on.')}
  else{try{sessionStorage.removeItem('adk');sessionStorage.removeItem('adr')}catch(e){}toast(r.error=='unset'?'Change ADMIN_KEY / FOUNDER_KEY in Code.gs first.':'Key not accepted.')}}
