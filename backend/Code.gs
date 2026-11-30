@@ -24,7 +24,8 @@ const MAX_VID = 48000000;                 // max video size in BYTES (the browse
 const MAX_VID_SEC = 185;                  // longest video a post may declare (3 minutes + a little slack)
 const VID_MIME = ['video/mp4', 'video/webm'];
 const VID_UP = 'https://www.googleapis.com/upload/drive/v3/files?';   // the only address a chunk may be sent to
-// Each visitor device may post exactly ONE message, for ever (staff are never limited). The device is remembered in the MsgDevs tab, so deleting the message does not give it another turn.
+// Each visitor device may post ONE main message + REPLY_MAX replies, for ever (staff are never limited). The device is remembered in the MsgDevs tab, so deleting a message does not give it another turn. Only messages posted since this limit started are counted.
+const REPLY_MAX = 2;
 const COOLDOWN = 15;                      // seconds between photo/message posts from the same visitor
 const MSG_WINDOW = 200;                   // newest messages sent with the first load (older ones are fetched page by page: nothing is ever hidden)
 const MSG_PAGE = 100;                     // messages per "older notes" page (the page may ask for up to 500 with &n= when it needs them all)
@@ -42,7 +43,7 @@ const MSG_COUNT_COLS = MSG_EMO.length + 1;       // message id + one column per 
 const HEAD = {
   Messages: ['id', 'name', 'message', 'date', 'pin', 'badge', 'reply', 'rname', 'rtext', 'dev', 'hide'],   // pin: '1' = pinned to the top (only one) · badge: 'founder' | 'team' | '' · reply = id of the message this one answers (+ rname / rtext copied at reply time) · hide: '0' = shown to everyone · '1' or EMPTY = hidden from visitors (staff still see it, in grey). Every message that existed before this column was added has it empty, so ALL the old messages start hidden; every new message is written with '0'
   Photos: ['id', 'name', 'category', 'caption', 'date', 'fileId', 'uid', 'dev', 'more', 'badge', 'video', 'vdur'],   // more = comma-separated Drive ids of the EXTRA pictures of a carousel post (fileId is the first one) · dev = anonymous id of the device that posted it (never sent to visitors; lets the admin / founder block that device) · video = Drive id of the video file when this post is a video (fileId is then its poster picture) · vdur = its length in seconds
-  MsgDevs: ['dev', 'date'],                                // devices that already used their ONE message (kept even if the message is deleted later)
+  MsgDevs: ['dev', 'date', 'kind'],                                // one row per message a visitor device posted since the limit started: kind 'm' (its ONE main message) or 'r' (one of its 2 replies). Kept even if the message is deleted later
   Votes: ['poll', 'option', 'date'],
   Bans: ['dev', 'msg', 'photo', 'from', 'until', 'label', 'by'],   // devices staff (admin or founder) blocked: msg / photo = '1' when blocked from that kind of post · from, until = ms since 1970 · by = 'founder' | 'admin' (who set the block: a founder block can only be lifted by the founder)
   Settings: ['key', 'value'],                               // msgLock = '1' while visitor messages are paused · mr6 = '1' once the recovery import has run
@@ -132,17 +133,21 @@ function adminState(k) {                                 // 'ok' (admin OR found
   return secret('ADMIN_KEY', ADMIN_KEY) === DEF_ADMIN && secret('FOUNDER_KEY', FOUNDER_KEY) === DEF_FOUNDER ? 'unset' : 'key';
 }
 function isHid(o) { return String(o.hide) !== '0'; }                 // a message is hidden from visitors unless it was explicitly written / switched to '0'
-function hasPosted(dev) {                                // has this device already used its one message? (MsgDevs remembers it even after the message is deleted; the Messages tab covers messages posted before MsgDevs existed)
-  if (!dev) return false;
-  if (find('MsgDevs', 'dev', dev)) return true;
-  const t = tab('Messages'), lr = t.getLastRow(); if (lr < 2) return false;
-  const ci = heads(t).indexOf('dev'); if (ci < 0) return false;
-  return t.getRange(2, ci + 1, lr - 1, 1).getValues().some(r => String(r[0]) === dev);
+function usedOf(dev) {                                   // how much of its allowance has this device used? m = main messages, r = replies (only the MsgDevs tab counts: older messages never limit anyone)
+  const u = { m: 0, r: 0 }; if (!dev) return u;
+  rows('MsgDevs').forEach(x => { if (String(x.dev) === dev) { if (String(x.kind) === 'r') u.r++; else u.m++; } });
+  return u;
 }
-function pubMsg(m, hidIds) {                             // what a VISITOR may see of a message: never the device id, never the hide flag, and a reply whose original is hidden loses its quoted copy
-  const x = noDev(m); delete x.hide;
-  if (x.reply && hidIds && hidIds[String(x.reply)]) { x.reply = ''; x.rname = ''; x.rtext = ''; }
-  return x;
+function pubMsg(m) { const x = noDev(m); delete x.hide; x.rtext = ''; return x; }       // what a VISITOR may see of a message: never the device id, never the hide flag
+function pubModel() {                                    // the whole thread structure: main notes (reply = '') + replies, ONE level (a reply to a reply hangs under the same main note)
+  const all = rows('Messages').filter(m => String(m.id)), byId = {}; all.forEach(m => { byId[String(m.id)] = m; });
+  const rootOf = m => { let c = m, n = 0; while (c && c.reply && n++ < 20) c = byId[String(c.reply)]; return c && !c.reply ? c : null; };      // null = the original is gone: such a reply is never shown
+  const tops = [], repRoot = {}, reps = [];
+  all.forEach(m => { if (!m.reply) tops.push(m); else { const r = rootOf(m); if (r) { repRoot[String(m.id)] = String(r.id); reps.push(m); } } });
+  const vis = tops.filter(m => !isHid(m)), visSet = {}; vis.forEach(m => { visSet[String(m.id)] = 1; });
+  const by = {}; reps.forEach(m => { const r = repRoot[String(m.id)]; if (!isHid(m) && visSet[r]) (by[r] = by[r] || []).push(m); });      // visible replies of VISIBLE notes only
+  const pub = m => { const x = pubMsg(m), rs = by[String(m.id)]; if (rs) x.replies = rs.map(r => { const y = pubMsg(r); y.reply = repRoot[String(r.id)]; return y; }); return x; };
+  return { all: all, byId: byId, tops: tops, reps: reps, repRoot: repRoot, vis: vis, visSet: visSet, by: by, pub: pub };
 }
 function lockOn() { const f = find('Settings', 'key', 'msgLock'); return !!f && String(f.o.value) === '1'; }          // are visitor messages paused?
 const DEV_RE = /^[a-z0-9]{6,32}$/i;
@@ -328,14 +333,14 @@ function maybeFold() {                                  // a reader helps: if ta
 
 /* ---------- public data: built once, kept in a few cache entries, patched in place by writes ---------- */
 function buildPub() {
-  const all = rows('Messages').filter(m => String(m.id)), hidIds = {}; all.forEach(m => { if (isHid(m)) hidIds[String(m.id)] = 1; });
-  const vis = all.filter(m => !hidIds[String(m.id)]), win = vis.slice(-MSG_WINDOW), pinId = msgOrder().pin;     // visitors only ever get the VISIBLE messages: hidden ones are not in the data at all
-  const msgs = win.slice().reverse(); const pin = pinId && !hidIds[pinId] && !win.some(m => String(m.id) === pinId) ? vis.find(m => String(m.id) === pinId) : null;    // a pinned note that is older than the window is still shown
-  if (pin) msgs.unshift(pin);
+  const M = pubModel(), win = M.vis.slice(-MSG_WINDOW), pinId = msgOrder().pin;                 // visitors only ever get the VISIBLE notes (hidden ones are not in the data at all), each with its visible replies inside
+  const msgs = win.slice().reverse().map(M.pub);
+  const pin = pinId && M.visSet[pinId] && !win.some(m => String(m.id) === pinId) ? M.vis.find(m => String(m.id) === pinId) : null;     // a pinned note that is older than the window is still shown
+  if (pin) msgs.unshift(M.pub(pin));
   const P = tailRows('Photos', PHOTO_WINDOW);
   const votes = {}; rows('Votes').forEach(r => { const k = r.poll + '_' + r.option; votes[k] = (votes[k] || 0) + 1; });
   return { at: Date.now(), locked: lockOn() ? 1 : 0, hidden: hideOn() ? 1 : 0, photos: P.list.slice().reverse().map(r => ({ id: String(r.id), name: r.name, category: r.category, caption: r.caption, date: r.date, fileId: r.fileId, uid: String(r.uid || ''), bn: devId(r.dev) ? 1 : 0, more: String(r.more || ''), badge: String(r.badge || ''), video: String(r.video || ''), vdur: Number(r.vdur) || 0 })),
-    messages: msgs.map(m => pubMsg(m, hidIds)), votes: votes, oldest: win.length ? String(win[0].id) : '', more: vis.length > win.length ? 1 : 0, total: vis.length };      // total = how many VISIBLE notes exist (older ones load as the reader scrolls)
+    messages: msgs, votes: votes, oldest: win.length ? String(win[0].id) : '', more: M.vis.length > win.length ? 1 : 0, total: M.vis.length };      // total = how many VISIBLE main notes exist (older ones load as the reader scrolls)
 }
 function buildAll() { return { d: buildPub(), cnt: readCounts(), win: windowIds(msgOrder(), photoOrder()) }; }
 function loadAll(wantV) {                               // the cached public data, rebuilt if missing / too old. Normal page loads never touch a sheet. -> {v, pub, mr} (pub / mr are strings, or null when wantV already matches)
@@ -365,20 +370,12 @@ function patch(fn) {                                                          //
   let d; try { d = JSON.parse(b.str); fn(d); } catch (e) { bump(); return; }
   if (!blobPut('pub', JSON.stringify(d), b.at)) bump();
 }
-function msgPage(p) {                                                         // older notes, one page: ?scope=msgs&before=<id of the oldest note you have>. Hidden notes are skipped on the server, so a page never comes back empty just because old notes are hidden
-  const before = clean(p.before, 40);
-  const t = tab('Messages'), lr = t.getLastRow(); if (lr < 2) return out({ ok: 1, messages: [], mr: {}, oldest: '', more: 0, total: 0 });
-  const h = heads(t), lc = t.getLastColumn(), ids = t.getRange(2, h.indexOf('id') + 1, lr - 1, 1).getValues(), hc = h.indexOf('hide'), hv = hc >= 0 ? t.getRange(2, hc + 1, lr - 1, 1).getValues() : null;
-  const hid = i => !hv || String(hv[i][0]) !== '0', hidIds = {}; let total = 0; for (let i = 0; i < ids.length; i++) { if (hid(i)) hidIds[String(ids[i][0])] = 1; else total++; }
-  let end = -1; for (let i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === before) { end = i; break; }
-  if (end < 0) return out({ ok: 1, messages: [], mr: {}, oldest: '', more: 0, gone: 1, total: total });
-  const per = Math.min(500, Math.max(1, Math.floor(Number(p.n)) || MSG_PAGE)); let lo = end, got = 0;
-  while (lo > 0 && got < per) { lo--; if (!hid(lo)) got++; }                  // walk back until `per` VISIBLE notes were found
-  const list = [];
-  if (got) t.getRange(lo + 2, 1, end - lo, lc).getValues().forEach((r, k) => { if (!hid(lo + k)) list.push(asObj(h, r)); });
-  let more = 0; for (let i = lo - 1; i >= 0; i--) if (!hid(i)) { more = 1; break; }
+function msgPage(p) {                                                         // older notes, one page: ?scope=msgs&before=<id of the oldest note you have>. Hidden notes are skipped on the server; every note comes with its visible replies
+  const before = clean(p.before, 40), M = pubModel(), idx = M.vis.findIndex(m => String(m.id) === before);
+  if (idx < 0) return out({ ok: 1, messages: [], mr: {}, oldest: '', more: 0, gone: 1, total: M.vis.length });
+  const per = Math.min(500, Math.max(1, Math.floor(Number(p.n)) || MSG_PAGE)), lo = Math.max(0, idx - per), list = M.vis.slice(lo, idx);
   const cnt = readCounts(), mr = {}; list.forEach(m => { const k = String(m.id); if (cnt[k]) mr[k] = cnt[k]; });
-  return out({ ok: 1, messages: list.slice().reverse().map(m => pubMsg(m, hidIds)), mr: mr, oldest: list.length ? String(list[0].id) : '', more: more, total: total });
+  return out({ ok: 1, messages: list.slice().reverse().map(M.pub), mr: mr, oldest: list.length ? String(list[0].id) : '', more: lo > 0 ? 1 : 0, total: M.vis.length });
 }
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -480,26 +477,30 @@ const ACT = {
     if (d.key && !r) return out({ ok: 0, error: adminState(d.key) });                 // a wrong staff key never falls back to an unmarked visitor post
     const it = { id: id, name: clean(d.name, 30), message: clean(d.message, 240), date: now, badge: r === 'founder' ? 'founder' : r === 'admin' ? 'team' : '', reply: '', rname: '', rtext: '', hide: '0' };      // hide '0' = visible: only messages that existed before the hide column are hidden
     if (!it.name || !it.message) return out({ ok: 0, error: 'empty' });
-    let dev = '', hidRef = null;
+    let dev = '';
     if (!r) {                                                                         // visitors only (staff are never blocked):
       dev = devId(d.dev); if (!dev) return out({ ok: 0, error: 'refresh' });          //   an old cached page that does not send its device id must reload
       const bn = banOf(dev, 'msg'); if (bn) return banErr(bn, 'msg');                 //   blocked by staff
       if (lockOn()) return out({ ok: 0, error: 'locked' });                           //   closed while the founder has paused messages
-      if (hasPosted(dev)) return out({ ok: 0, error: 'once' });                       //   ONE message per device, for ever
+      const u = usedOf(dev);                                                          //   ONE main message + REPLY_MAX replies per device, for ever
+      if (d.reply ? u.r >= REPLY_MAX : u.m > 0) return out({ ok: 0, error: d.reply ? 'rlimit' : 'once' });
     }
     it.dev = dev;
-    if (d.reply) {                                                                    // a reply is a normal new message + a link to the original; the preview comes from the REAL original, never from what the browser sends
+    if (d.reply) {                                                                    // a reply hangs under its MAIN note (one level). What it answers is read from the real data, never from what the browser sends
       const f = find('Messages', 'id', String(d.reply).slice(0, 60));
       if (!f) return out({ ok: 0, error: 'gone' });                                   // the original was deleted meanwhile
-      if (!r && isHid(f.o)) return out({ ok: 0, error: 'gone' });                     // a visitor can not answer a hidden note
-      if (isHid(f.o)) hidRef = {}, hidRef[String(f.o.id)] = 1;                         // staff answering a hidden note: the public copy of the reply never carries its text
-      it.reply = String(f.o.id); it.rname = clean(f.o.name, 30); it.rtext = clean(String(f.o.message || '').replace(/\s+/g, ' '), 240);      // the FULL original (messages are at most 240 characters), so the reply can show all of it
+      let root = f.o, hops = 0;
+      while (root.reply && hops++ < 20) { const q = find('Messages', 'id', String(root.reply)); if (!q) return out({ ok: 0, error: 'gone' }); root = q.o; }
+      if (!r && (isHid(f.o) || isHid(root))) return out({ ok: 0, error: 'gone' });    // a visitor can not answer a hidden note
+      it.reply = String(root.id); it.rname = f.o.reply ? clean(f.o.name, 30) : '';    // answering a reply: its author's name is kept, to show "@name"
     }
     if (!r && limited(d.cid, COOLDOWN)) return out({ ok: 0, error: 'wait' });
     put('Messages', it);
-    if (dev) put('MsgDevs', { dev: dev, date: now });                                 // this device has now used its one message
-    patch(x => { if (x.messages.some(m => String(m.id) === it.id)) return; x.messages.unshift(pubMsg(it, hidRef)); if (x.total != null) x.total++; if (x.messages.length > MSG_WINDOW + 1) { x.messages = x.messages.slice(0, MSG_WINDOW + 1); x.more = 1; x.oldest = String(x.messages[x.messages.length - 1].id); } });
-    return out({ ok: 1, item: pubMsg(it, hidRef) });
+    if (dev) put('MsgDevs', { dev: dev, date: now, kind: it.reply ? 'r' : 'm' });      // this device has now used part of its allowance
+    patch(x => {
+      if (it.reply) { const root = x.messages.find(m => String(m.id) === it.reply); if (root && !(root.replies || []).some(m => String(m.id) === it.id)) (root.replies = root.replies || []).push(pubMsg(it)); return; }       // (a reply of a hidden note is not in the public data at all)
+      if (x.messages.some(m => String(m.id) === it.id)) return; x.messages.unshift(pubMsg(it)); if (x.total != null) x.total++; if (x.messages.length > MSG_WINDOW + 1) { x.messages = x.messages.slice(0, MSG_WINDOW + 1); x.more = 1; x.oldest = String(x.messages[x.messages.length - 1].id); } });
+    return out({ ok: 1, item: pubMsg(it) });
   },
   photo(d, now, id) {                                      // visitor photo, or staff posting from the founder / admin link (their post gets the class-logo avatar)
     const img = String(d.image || ''); if (img.indexOf('data:image/') !== 0 || img.length > MAX_B64) return out({ ok: 0, error: 'image' });
@@ -579,7 +580,7 @@ const ACT = {
   auth(d) { const s = adminState(d.key); return out(s === 'ok' ? { ok: 1, role: role(d.key), locked: lockOn() ? 1 : 0, hidden: hideOn() ? 1 : 0, ahide: admHideOn() ? 1 : 0 } : { ok: 0, error: s }); },
   bancheck(d) {                                            // anyone: "is THIS device blocked right now?" (the page asks before it uploads a heavy photo)
     const dv = devId(d.dev), m = banOf(dv, 'msg'), p = banOf(dv, 'photo');
-    return out({ ok: 1, now: Date.now(), msg: m ? banInfo(m, 'msg') : null, photo: p ? banInfo(p, 'photo') : null, posted: hasPosted(dv) ? 1 : 0 });      // posted = this device already used its one message
+    return out({ ok: 1, now: Date.now(), msg: m ? banInfo(m, 'msg') : null, photo: p ? banInfo(p, 'photo') : null, posted: usedOf(dv).m > 0 ? 1 : 0, rused: usedOf(dv).r });      // posted = its main message is used · rused = replies used (of REPLY_MAX)
   },
   ban(d) {                                                 // admin or founder: block the device behind one message / photo from posting messages, photos or both, for any span
     const st = adminState(d.key); if (st !== 'ok') return out({ ok: 0, error: st });   // admin OR founder
@@ -638,7 +639,7 @@ const ACT = {
   pinmsg(d) {                                              // admin: pin a message to the top of the wall / unpin it (pinning one un-pins the others). Cannot change anyone's name or text
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
     const m = find('Messages', 'id', clean(d.id, 40)); if (!m) return out({ ok: 0, error: 'nomsg' });
-    if (d.pin && isHid(m.o)) return out({ ok: 0, error: 'hiddenmsg' });               // a hidden note can not be pinned (show it first)
+    if (d.pin && (isHid(m.o) || m.o.reply)) return out({ ok: 0, error: 'hiddenmsg' });      // only visible MAIN notes can be pinned               // a hidden note can not be pinned (show it first)
     if (d.pin) {                                           // only one pinned message: clear the pin column first
       const t = tab('Messages'), c = heads(t).indexOf('pin'), lr = t.getLastRow();
       if (c >= 0 && lr > 1) txt(t.getRange(2, c + 1, lr - 1, 1)).setValues(new Array(lr - 1).fill(['']));
@@ -653,21 +654,30 @@ const ACT = {
     setRow('Messages', m.row, on ? { hide: '1', pin: '' } : { hide: '0' });            // a hidden note loses its pin
     return out({ ok: 1, hide: on ? 1 : 0 });               // not a patch, so the cached public data is rebuilt on the next read
   },
-  hiddenmsgs(d) {                                          // admin or founder: every message that is hidden from visitors (the public data never contains them)
+  hiddenmsgs(d) {                                          // admin or founder: everything visitors can not see: hidden notes, hidden replies, and the visible replies that hang under a hidden note (the public data never contains any of them)
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
-    const list = rows('Messages').filter(m => String(m.id) && isHid(m)), cnt = readCounts(), mr = {};      // (a blank row left over from a delete is not a message)
-    list.forEach(m => { const k = String(m.id); if (cnt[k]) mr[k] = cnt[k]; });
-    return out({ ok: 1, messages: list.reverse().map(m => { const x = noDev(m); x.hide = '1'; x.pin = ''; return x; }), mr: mr });
+    const M = pubModel(), cnt = readCounts(), mr = {}, list = [];
+    M.all.forEach(m => {
+      const k = String(m.id), root = M.repRoot[k];
+      if (m.reply && !root) return;                                                   // its original is gone
+      const hid = isHid(m), under = root && isHid(M.byId[root]);
+      if (!hid && !under) return;
+      const x = noDev(m); x.hide = hid ? '1' : '0'; if (!m.reply) x.pin = ''; if (root) x.reply = root; list.push(x);
+      if (cnt[k]) mr[k] = cnt[k];
+    });
+    return out({ ok: 1, messages: list.reverse(), mr: mr });
   },
   delete(d) {                                              // admin: delete a photo or a message
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
     const photo = d.type === 'photo', id = String(d.id);
-    const gone = dropRows(photo ? 'Photos' : 'Messages', x => String(x.id) === id);
+    let kill = {}; kill[id] = 1;
+    if (!photo) { let ch = true; const all = rows('Messages'); while (ch) { ch = false; all.forEach(x => { if (x.reply && kill[String(x.reply)] && !kill[String(x.id)]) { kill[String(x.id)] = 1; ch = true; } }); } }      // deleting a note deletes its replies too
+    const gone = dropRows(photo ? 'Photos' : 'Messages', x => photo ? String(x.id) === id : !!kill[String(x.id)]);
     if (photo) {
       gone.forEach(x => { trashFile(x.fileId); trashFile(String(x.video || '')); String(x.more || '').split(',').forEach(f => trashFile(f.trim())); });      // every picture of a carousel post (and the video file of a video post)
       if (gone.length) { dropRows('MsgState', x => String(x.msg) === id); recount(); }                                      // its likes go with it
     } else if (gone.length) {
-      dropRows('MsgState', x => String(x.msg) === id);   // its reactions go with it ...
+      dropRows('MsgState', x => !!kill[String(x.msg)]);   // its reactions go with it ...
       recount();                                             // ... and the totals are rebuilt (taps still waiting for it in the inbox are dropped by the next fold)
     }
     return out({ ok: 1 });

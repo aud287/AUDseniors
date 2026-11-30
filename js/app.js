@@ -326,7 +326,7 @@ addEventListener('hashchange',()=>{if(window.DATA_READY)deepLink()});
 /* ---- staff menu: ONE ⋮ button per message / photo (visible only on the admin / founder link). It opens a small menu: Pin · Block device · Delete.
    The menu goes away when you tap anywhere else, scroll, press Esc, or move the mouse off it. It lives inside the open gallery window when there is one (a window can only be clicked inside itself). ---- */
 let KM=null,KMB=null,KMT=0,KMOPEN=false;
-const msgItems=m=>{const a=[];if(!m.hid)a.push({icon:'📌',label:isPin(m)?'Unpin message':'Pin to top',run:()=>pinMsg(m,!isPin(m))});
+const msgItems=m=>{const a=[];if(!m.hid&&!m.reply)a.push({icon:'📌',label:isPin(m)?'Unpin message':'Pin to top',run:()=>pinMsg(m,!isPin(m))});
  a.push(m.hid?{icon:'👁️',label:'Show to visitors',run:()=>hideMsg(m,false)}:{icon:'🙈',label:'Hide from visitors',run:()=>hideMsg(m,true)});if(m.bn&&!m.badge)a.push({icon:'🚫',label:'Block this device',run:()=>openBan('message',m)});a.push({icon:'🗑️',label:'Delete message',danger:1,run:()=>del('message',m.id)});return a};
 const photoItems=m=>{const a=[];if(m.bn)a.push({icon:'🚫',label:'Block this device',run:()=>openBan('photo',m)});a.push({icon:'🗑️',label:m.vid?'Delete video':'Delete photo',danger:1,run:()=>del('photo',m.id)});return a};
 const kmKeep=()=>clearTimeout(KMT),kmLeave=()=>{clearTimeout(KMT);KMT=setTimeout(()=>closeKm(),450)};
@@ -459,7 +459,7 @@ function pollsR(P){const w=$('#pl');w.replaceChildren();P.forEach((p,pi)=>{const
 /* ---- messages: one scroll box that shows 4 notes at a time (scroll up/down for the rest). Each note = avatar, name, time + a little date leaf ---- */
 let msgSort='new',msgFirst=true;const MSG_SHOW=4;
 let HID=[];      // staff only: the messages hidden from visitors (the public data never contains them; staff fetch them with their key)
-const allMsgs=M=>ADM&&HID.length?M.concat(HID.filter(h=>!M.some(m=>String(m.id)===String(h.id)))):M;
+const allMsgs=M=>ADM&&HID.length?M.concat(HID.filter(h=>!h.reply&&!M.some(m=>String(m.id)===String(h.id)))):M;      // main notes only: replies hang under their note
 /* NO LIMIT on notes. The first load carries the newest ~200; every older note is fetched automatically (100 at a time) as the reader scrolls toward the end of the box,
    and all of them at once when sorted oldest-first. Only a slice is DRAWN at a time (SHOW_STEP cards, more as you scroll) so thousands of notes stay fast. */
 let MORE=0,CURSOR='',OLDER=[],WIN=[],PAGED=0,MLOAD=0,MFAIL=0,TOTAL=0;      // TOTAL = how many notes exist on the server (0 = not known)
@@ -485,27 +485,68 @@ const IDB={db:null,open(){return this.db||(this.db=new Promise(res=>{try{const r
  async set(k,v){const db=await this.open();if(!db)return;return new Promise(res=>{try{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=t.onerror=t.onabort=()=>res()}catch(e){res()}})}};
 const ckSet=(k,v)=>{try{document.cookie=k+'='+v+';max-age=315360000;path=/;SameSite=Lax'+(location.protocol=='https:'?';Secure':'')}catch(e){}};
 const devSave=d=>{try{localStorage.setItem('aud_dev',d)}catch(e){}ckSet('aud_dev',d);IDB.set('dev',d)};
-const PK='aud_posted';
-let POSTED=(()=>{try{if(localStorage.getItem(PK)=='1')return true}catch(e){}try{return/(?:^|; )aud_posted=1/.test(document.cookie)}catch(e){return false}})();      // this device already used its one note
-const postSave=()=>{try{localStorage.setItem(PK,'1')}catch(e){}ckSet(PK,'1');IDB.set('posted','1')};
-const DEVP=Promise.race([(async()=>{const [d,p]=await Promise.all([IDB.get('dev'),IDB.get('posted')]);
+const STK='aud_st';      // "<main note used: 0/1>.<replies used: 0-2>", kept in the same three places as the device id
+const stParse=v=>{const m=/^([01])\.([0-2])$/.exec(String(v||''));return m?{p:+m[1],r:+m[2]}:null};
+let POSTED=false,RUSED=0;      // POSTED: this device already used its ONE main note · RUSED: how many of its 2 replies it used
+const stMerge=o=>{if(!o)return false;let ch=false;if(o.p&&!POSTED){POSTED=true;ch=true}if(o.r>RUSED){RUSED=o.r;ch=true}return ch};
+try{stMerge(stParse(localStorage.getItem(STK)))}catch(e){}try{const m=/(?:^|; )aud_st=([^;]+)/.exec(document.cookie);if(m)stMerge(stParse(m[1]))}catch(e){}
+const stSave=()=>{const v=(POSTED?1:0)+'.'+Math.min(2,RUSED);try{localStorage.setItem(STK,v)}catch(e){}ckSet(STK,v);IDB.set('st',v)};
+const DEVP=Promise.race([(async()=>{const [d,st]=await Promise.all([IDB.get('dev'),IDB.get('st')]);
   if(d&&/^[a-z0-9]{6,32}$/i.test(String(d))&&d!==DEV)DEV=String(d);devSave(DEV);       // the oldest identity wins, and every store gets it back
-  if(p=='1'||POSTED){const was=POSTED;POSTED=true;postSave();if(!was)postedApply()}})().catch(()=>{}),new Promise(r=>setTimeout(r,1500))]);      // a browser that never answers can not hold anything up for more than 1.5 s
+  const ch=stMerge(stParse(st));stSave();if(ch)postedApply()})().catch(()=>{}),new Promise(r=>setTimeout(r,1500))]);      // a browser that never answers can not hold anything up for more than 1.5 s
 const lsGet=(k,d)=>{try{return JSON.parse(localStorage.getItem(k)||'null')||d}catch(e){return d}},lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let RX={};const MINE=lsGet('aud_mrx',{}),RXT=lsGet('aud_mrt',{}),PEND=lsGet('aud_mrp',{});      // RX: message id -> {love:n,...} · MINE: my reaction per message · RXT: when I last changed it (a refresh cannot flicker it back for 30 s, even after a reload) · PEND: taps the server has not confirmed yet (id -> the reaction it had before); they are re-sent until confirmed
 const saveMine=()=>{lsSet('aud_mrx',MINE);lsSet('aud_mrt',RXT);lsSet('aud_mrp',PEND)};
 const msgById=id=>MSG.find(x=>String(x.id)===String(id))||HID.find(x=>String(x.id)===String(id));
-/* ---- replies: a reply is a brand-new message that remembers which message it answers. Tap a note -> the picker (reactions + a reply arrow) -> the form says who you are answering.
-   The new note shows a small "Reply to NAME · first 30 characters" line above its name (tap it to jump to the original); the original gets a small reply icon + count left of its reactions. ---- */
-let REPLIES={};                                          // message id -> how many replies it has (rebuilt on every render)
+/* ---- replies: a reply hangs UNDER its main note (one level, like a thread). The note shows "Show replies (n)" only when it has replies; the reply arrow in the reaction picker opens a small reply box inside the note.
+   Every visitor device has 1 main note + 2 replies in total (staff: unlimited). ---- */
 const ICO_REPLY='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v3"/></svg>';
 function icoReply(){const t=document.createElement('template');t.innerHTML=ICO_REPLY;return t.content.firstChild}
-function setReply(r){REPLY=r||null;const b=$('#mreply');if(!b)return;b.hidden=!REPLY;if(REPLY){b.querySelector('.rpbar-n').textContent=REPLY.name;b.querySelector('.rpbar-t').textContent=REPLY.text?'· '+REPLY.text:''}}
-$('#mreplyx').onclick=()=>{setReply(null);try{$('#mt').focus({preventScroll:true})}catch(e){}};      // the ✕ on the "Replying to" bar
-function startReply(m){if(MLOCK&&!ADM)return toast(errText('locked'));if(!m.id)return;
- setReply({id:String(m.id),name:clean(m.name,30)||'Anonymous',text:clean(m.message,240).replace(/\s+/g,' ')});
- try{($('#mn').value?$('#mt'):$('#mn')).focus({preventScroll:true})}catch(e){}                       // inside the tap, so phones open the keyboard
- $('#mf').scrollIntoView({behavior:'smooth',block:'center'})}
+let OPENTHR={},COMP=null;      // OPENTHR: main note id -> its replies are open · COMP: the open reply box {root, target, name, text} (kept while the wall redraws)
+const canReply=()=>ADM||(!MLOCK&&RUSED<2);
+const lastName=()=>{let n=($('#mn')&&$('#mn').value)||'';if(!n)try{n=localStorage.getItem('aud_name')||''}catch(e){}return n};
+const rememberName=n=>{try{localStorage.setItem('aud_name',n)}catch(e){}};
+const repliesOf=m=>{const id=String(m.id),own=m.replies||[],ex=ADM?HID.filter(h=>h.reply&&String(h.reply)===id&&!own.some(r=>String(r.id)===String(h.id))):[];      // staff also get the hidden replies (and the visible ones under a hidden note)
+ return own.concat(ex).sort((a,b)=>String(a.date||'')<String(b.date||'')?-1:String(a.date||'')>String(b.date||'')?1:0)};
+const cardOf=id=>$('#pinwrap .msg[data-id="'+String(id).replace(/"/g,'')+'"],#wall .msg[data-id="'+String(id).replace(/"/g,'')+'"]');
+function replyItem(r,root){const it=el('div','rp'+(r.hid?' hid':'')),h=el('div','rp-h'),nm=clean(r.name,30)||'Anonymous',b=el('b','',nm);b.dir='auto';h.append(b);
+ if(r.badge==='founder'||r.badge==='team')h.append(vBadge(r.badge));
+ const t=new Date(r.date);if(r.date&&!isNaN(t)){const ag=el('small','rp-t');ag.title=t.toLocaleString('en-GB',{dateStyle:'long',timeStyle:'short'});ag.textContent=agoTxt(t)||t.getDate()+' '+MON[t.getMonth()];h.append(ag)}
+ if(r.hid)h.append(el('small','hidb','\uD83D\uDE48 HIDDEN'));
+ const tx=clean(r.message,240),p=el('p','rp-m'+(/[\u0600-\u06FF]/.test(tx)?' ar':''));p.dir='auto';
+ if(r.rname)p.append(el('span','rp-at','@'+clean(r.rname,30)+' '));p.append(...linkify(tx));it.append(h,p);
+ if(canReply()&&r.id){const rb=el('button','rp-b');rb.type='button';rb.append(icoReply(),document.createTextNode(' Reply'));rb.onclick=ev=>{ev.stopPropagation();openComposer(root,r)};it.append(rb)}
+ if(r.id)it.append(kebab('message',r));return it}
+function composer(root){const f=el('form','rcomp'),n=el('input'),t=el('textarea'),row=el('div','rc-r'),send=el('button','btn rc-s','SEND REPLY'),x=el('button','btn g rc-x','CANCEL'),left=2-RUSED;
+ n.type='text';n.maxLength=30;n.placeholder='Name / Nickname';n.value=COMP.name||'';n.autocomplete='nickname';n.setAttribute('aria-label','Your name');
+ t.maxLength=240;t.rows=2;t.placeholder=COMP.target?'Reply to '+COMP.target.name+'…':'Write a reply…';t.value=COMP.text||'';t.setAttribute('aria-label','Your reply');
+ n.oninput=()=>{COMP.name=n.value};t.oninput=()=>{COMP.text=t.value};send.type='submit';x.type='button';
+ x.onclick=ev=>{ev.stopPropagation();COMP=null;drawThread(root)};f.onclick=ev=>ev.stopPropagation();f.onkeydown=ev=>ev.stopPropagation();
+ f.onsubmit=ev=>{ev.preventDefault();ev.stopPropagation();sendReply(root,n.value,t.value)};
+ row.append(send,x);f.append(n,t,row);if(!ADM)f.append(el('small','rc-h',left+(left==1?' reply':' replies')+' left on this device'));return f}
+function drawThread(m,card){const c=card||cardOf(m.id);if(!c)return;const old=c.querySelector('.thr');if(old)old.remove();if(!m.id)return;
+ const id=String(m.id),rs=repliesOf(m),comp=COMP&&COMP.root===id,open=!!OPENTHR[id]||comp;if(!rs.length&&!comp)return;
+ const th=el('div','thr');
+ if(rs.length){const b=el('button','thr-t');b.type='button';b.setAttribute('aria-expanded',String(open));b.append(icoReply(),el('span','',(open?'Hide replies':'Show replies')+' ('+rs.length+')'));
+  b.onclick=ev=>{ev.stopPropagation();OPENTHR[id]=!open;if(open&&comp)COMP=null;drawThread(m)};th.append(b)}
+ if(open&&rs.length){const l=el('div','thr-l');rs.forEach(r=>l.append(replyItem(r,m)));th.append(l)}
+ if(comp)th.append(composer(m));
+ const mrx=c.querySelector('.mrx');if(mrx&&mrx.nextSibling)c.insertBefore(th,mrx.nextSibling);else c.append(th)}
+function openComposer(root,target){if(!canReply())return toast(MLOCK&&!ADM?errText('locked'):errText('rlimit'),5000);
+ const id=String(root.id),same=COMP&&COMP.root===id;
+ COMP={root:id,target:target&&String(target.id)!==id?{id:String(target.id),name:clean(target.name,30)||'Anonymous'}:null,name:same&&COMP.name?COMP.name:lastName(),text:same?COMP.text:''};
+ OPENTHR[id]=true;drawThread(root);const c=cardOf(id),ta=c&&c.querySelector('.rcomp textarea');
+ if(ta){try{ta.focus({preventScroll:true})}catch(e){}ta.scrollIntoView({block:'nearest',behavior:RM?'auto':'smooth'})}}      // focus inside the tap, so phones open the keyboard
+async function sendReply(root,nameRaw,textRaw){const n=clean(nameRaw,30),t=clean(textRaw,240);if(!n||!t)return;
+ if(MLOCK&&!ADM)return toast(errText('locked'));if(!ADM&&RUSED>=2)return postedApply();
+ const comp=COMP,tgt=comp&&comp.target,tmp={name:n,message:t,date:new Date().toISOString(),badge:ADM?(ROLE=='founder'?'founder':'team'):'',reply:String(root.id),rname:tgt?tgt.name:''};
+ (root.replies=root.replies||[]).push(tmp);COMP=null;OPENTHR[String(root.id)]=true;msgs(MSG);       // shown right away; the server catches up in the background
+ const pl={action:'message',name:n,message:t,reply:tgt?tgt.id:String(root.id)};if(ADM)pl.key=ADK;const r=await api(pl);
+ if(!r.ok&&!r.demo){root.replies=(root.replies||[]).filter(x=>x!==tmp);COMP=Object.assign({},comp,{name:n,text:t});
+  if(r.error=='locked'){MLOCK=true;msgForm()}
+  if(r.error=='rlimit'){RUSED=2;stSave();COMP=null;postedApply();msgs(MSG);toast(errText('rlimit'),7000);return}
+  if(r.error=='gone')COMP=null;msgs(MSG);return r.error=='banned'?showBan(r):toast(errText(r.error))}
+ if(r.item)Object.assign(tmp,r.item);if(!ADM){markUsed('r',!r.demo);rememberName(n)}msgs(MSG);toast(r.demo?'Posted (demo: connect the Backend link to keep it).':'Your reply is live!')}
 async function revealMsg(id){const k=String(id);      // make sure a note is loaded AND drawn, however old it is (loads older pages until it turns up; false = it really is gone)
  for(let g=0;g<800;g++){const i=SORTED.findIndex(x=>String(x.id)===k);
   if(i>=0){if(i>=SHOWN){SHOW_N=i+SHOW_STEP;msgs(MSG)}return true}
@@ -516,31 +557,23 @@ async function revealMsg(id){const k=String(id);      // make sure a note is loa
 async function goMsg(id){const q='.msg[data-id="'+String(id).replace(/"/g,'')+'"]',S='#pinwrap '+q+',#wall '+q;let c=$(S);
  if(!c){toast('Finding the original note…',1800);await revealMsg(id);c=$(S)}
  if(!c)return toast(errText('gone'));closeRx();const w=$('#wall'),sm=RM?'auto':'smooth';
- /* put the original in the MIDDLE of the screen: 1) centre it inside the sideways-scrolling row, 2) then scroll the page up / down so it is in the middle of the screen */
+ /* put the original in the MIDDLE of the screen: 1) centre it inside the scrolling box, 2) then scroll the page so that spot is the middle of the screen */
  let top=c.getBoundingClientRect().top;                                                          // where it is on screen right now
- if(w.contains(c)){const to=Math.max(0,Math.min(w.scrollWidth-w.clientWidth,c.offsetLeft-(w.clientWidth-c.offsetWidth)/2));
-  w.scrollTo({left:to,behavior:sm})}      // the row scrolls sideways, so only the page itself needs to move up / down                                          // ... and where it will be once the box has scrolled
+ if(w.contains(c)){const to=Math.max(0,Math.min(w.scrollHeight-w.clientHeight,c.offsetTop-(w.clientHeight-c.offsetHeight)/2));
+  top-=to-w.scrollTop;w.scrollTo({top:to,behavior:sm})}                                          // ... and where it will be once the box has scrolled
  scrollBy({top:top+c.offsetHeight/2-innerHeight/2,behavior:sm});
  c.classList.remove('flash');void c.offsetWidth;c.classList.add('flash');setTimeout(()=>c.classList.remove('flash'),1900)}
-/* the quoted note is only a hint: about 80 characters on two lines (a tap on it jumps to the full note) */
-function replyPreview(t){const a=[...String(t||'').replace(/\s+/g,' ').trim()];if(a.length<=80)return a.join('');let c=a.slice(0,80).join('');const k=c.lastIndexOf(' ');if(k>55)c=c.slice(0,k);return c.replace(/[\s.,;:،؛-]+$/,'')+'…'}
-function replyLine(m){const b=el('button','rpl'),h=el('span','rpl-h'),n=el('bdi'),o=msgById(m.reply),full=replyPreview(o?o.message:m.rtext);      // the WHOLE message being answered (the live original when it is loaded, otherwise the copy saved with the reply)
- b.type='button';b.setAttribute('aria-label','Go to the message this replies to');
- n.append(el('b','',clean(m.rname,30)||'Anonymous'));h.append(icoReply(),document.createTextNode(' Reply to '),n);b.append(h);
- if(full){const t=el('span','rpl-t',full);t.dir='auto';b.append(t)}
- b.onclick=ev=>{ev.stopPropagation();goMsg(m.reply)};return b}
 function rxFoot(c,m){let f=c.querySelector('.mrx');if(!f){f=el('div','mrx');c.append(f)}
  f.replaceChildren();if(!m.id){f.hidden=true;return}
- const k=RX[m.id]||{},mine=MINE[m.id]||'',open=c.classList.contains('rx-open'),rc=REPLIES[m.id]||0;
- if(rc){const s=el('span','rpc');s.title=rc+(rc==1?' reply':' replies');s.setAttribute('role','img');s.setAttribute('aria-label',rc+(rc==1?' reply':' replies'));s.append(icoReply(),el('span','n',rc));f.append(s)}      // "this was replied to" + how many: leftmost, only when someone replied
+ const k=RX[m.id]||{},mine=MINE[m.id]||'',open=c.classList.contains('rx-open');
  RXS.forEach(([key,em,label])=>{const n=k[key]||0;if(!n)return;
   const b=el('button','rxc'+(mine==key?' me':''));b.type='button';b.title=label;b.setAttribute('aria-pressed',String(mine==key));b.setAttribute('aria-label',label+': '+n);
   b.append(el('span','e',em),el('span','n',n));b.onclick=ev=>{ev.stopPropagation();react(m,mine==key?'':key)};f.append(b)});
  if(open){const p=el('div','rxp');p.setAttribute('role','group');p.setAttribute('aria-label','Choose a reaction');
   RXS.forEach(([key,em,label])=>{const b=el('button',mine==key?'on':'',em);b.type='button';b.title=label;b.setAttribute('aria-label',label);
    b.onclick=ev=>{ev.stopPropagation();c.classList.remove('rx-open');c.setAttribute('aria-expanded','false');react(m,mine==key?'':key)};p.append(b)});
-  if(!(MLOCK&&!ADM)&&!(POSTED&&!ADM)&&!m.hid){const rb=el('button','rpb');rb.type='button';rb.title='Reply';rb.setAttribute('aria-label','Reply to this message');rb.append(icoReply());      // same rounded box as the reactions
-   rb.onclick=ev=>{ev.stopPropagation();c.classList.remove('rx-open');c.setAttribute('aria-expanded','false');rxFoot(c,m);startReply(m)};p.append(rb)}
+  if(canReply()){const rb=el('button','rpb');rb.type='button';rb.title='Reply';rb.setAttribute('aria-label','Reply to this message');rb.append(icoReply());      // same rounded box as the reactions
+   rb.onclick=ev=>{ev.stopPropagation();c.classList.remove('rx-open');c.setAttribute('aria-expanded','false');rxFoot(c,m);openComposer(m,null)};p.append(rb)}
   f.append(p)}
  f.hidden=!f.childNodes.length}
 function closeRx(except){$$('#pinwrap .msg.rx-open,#wall .msg.rx-open').forEach(c=>{if(c===except)return;c.classList.remove('rx-open');c.setAttribute('aria-expanded','false');const m=msgById(c.dataset.id);if(m)rxFoot(c,m)})}
@@ -580,12 +613,18 @@ addEventListener('click',e=>{if(!e.target.closest('#wall .msg,#pinwrap .msg'))cl
 let HIDTRY=0;
 async function loadHid(){if(!ADM||!BACKEND.enabled)return;const r=await api({action:'hiddenmsgs',key:ADK},{tries:3,timeout:60000});
  if(!r.ok){if(r.error=='action')return toast('Update Code.gs and redeploy it to see the hidden messages.',6000);if(HIDTRY++<2)return void setTimeout(loadHid,4000);toast('Could not load the hidden messages ('+(r.error||'error')+'). Refresh the page.',6000);return}
- HIDTRY=0;HID=(r.messages||[]).map(m=>Object.assign(m,{hid:1}));const now=Date.now();Object.keys(r.mr||{}).forEach(id=>{if(!((id in PEND)||now-(RXT[id]||0)<3e4))RX[id]=r.mr[id]});msgs(MSG)}
+ HIDTRY=0;HID=(r.messages||[]).map(m=>Object.assign(m,{hid:m.hide==='1'?1:0}));      /* hid = grey (hidden from visitors); a visible reply under a hidden note is not grey */
+ const now=Date.now();Object.keys(r.mr||{}).forEach(id=>{if(!((id in PEND)||now-(RXT[id]||0)<3e4))RX[id]=r.mr[id]});msgs(MSG)}
 async function hideMsg(m,hide){const r=await api({action:'hidemsg',id:m.id,key:ADK,hide:hide});
  if(!r.ok&&!r.demo){toast(r.error=='action'?'Update Code.gs and redeploy it first.':r.error=='nomsg'?'That message no longer exists.':'Not saved. Check the admin key.');return}
  const id=String(m.id),not=x=>String(x.id)!==id;
- if(hide){MSG=MSG.filter(not);OLDER=OLDER.filter(not);WIN=WIN.filter(not);if(TOTAL)TOTAL--;HID=HID.filter(not).concat(Object.assign({},m,{hid:1,pin:''}))}
- else{HID=HID.filter(not);const it=Object.assign({},m);delete it.hid;OLDER.push(it);MSG=MSG.concat(it);if(TOTAL)TOTAL++}
+ if(m.reply){const root=msgById(m.reply);if(root&&root.replies)root.replies=root.replies.filter(not);HID=HID.filter(not);const it=Object.assign({},m);       // a reply
+  if(hide){it.hid=1;it.hide='1';HID.push(it)}else{delete it.hid;it.hide='0';if(root&&!root.hid)(root.replies=root.replies||[]).push(it);else HID.push(it)}
+  msgs(MSG);toast(hide?'Reply hidden from visitors.':'Reply visible to everyone again.');return}
+ if(hide){MSG=MSG.filter(not);OLDER=OLDER.filter(not);WIN=WIN.filter(not);if(TOTAL)TOTAL--;HID=HID.filter(not).concat(Object.assign({},m,{hid:1,hide:'1',pin:''}))}
+ else{HID=HID.filter(not);const it=Object.assign({},m);delete it.hid;it.hide='0';const mine=HID.filter(h=>h.reply&&String(h.reply)===id&&!h.hid);
+  if(mine.length){it.replies=(it.replies||[]).concat(mine.filter(h=>!(it.replies||[]).some(r=>String(r.id)===String(h.id))));HID=HID.filter(h=>!mine.includes(h))}       // its visible replies come back with it
+  OLDER.push(it);MSG=MSG.concat(it);if(TOTAL)TOTAL++}
  msgs(MSG);toast(hide?'Hidden from visitors.':'Visible to everyone again.')}
 /* admin: pin a message (a pinned note stays first and stays on screen while the wall scrolls). Admins can pin / unpin / delete, but never edit what someone wrote. */
 async function pinMsg(m,pin){const r=await api({action:'pinmsg',id:m.id,key:ADK,pin:pin});
@@ -606,15 +645,16 @@ function bdPop(b,label){if(bdBtn===b){closeBd();return}closeBd();let p=$('#bdpop
  bdBtn=b;b.setAttribute('aria-expanded','true');bdT=setTimeout(closeBd,3500)}
 addEventListener('click',e=>{if(!e.target.closest('.vbadge'))closeBd()});addEventListener('keydown',e=>{if(e.key=='Escape')closeBd()});
 addEventListener('scroll',closeBd,{passive:true,capture:true});addEventListener('resize',closeBd);
-/* ---- ONE note per device, for ever. Nothing is shown about it afterwards: once the note is posted the whole writing part (the form) is gone from this device, and stays gone
-   (the mark lives in localStorage + a cookie + IndexedDB, and the backend remembers the device too). Staff (admin / founder) have NO limit: their form never goes away. ---- */
-function markPosted(keep){POSTED=true;if(keep)postSave();postedApply()}
-function postedApply(){const f=$('#mf');if(!f)return;const gone=POSTED&&!ADM;f.hidden=gone;if(gone)setReply(null);
- if(postedApply.was!==undefined&&postedApply.was!==gone)msgs(MSG);      // the reply arrows follow the form
- postedApply.was=gone}
+/* ---- each device: ONE main note + 2 replies, for ever. Once the main note is posted the whole writing form is gone from this device and stays gone; the reply arrow disappears after the 2nd reply.
+   (the marks live in localStorage + a cookie + IndexedDB, and the backend remembers the device too). Staff (admin / founder) have NO limit: their form and reply arrow never go away. ---- */
+function markUsed(kind,keep){if(kind=='r')RUSED=Math.min(2,RUSED+1);else POSTED=true;if(keep)stSave();postedApply()}
+function markFromServer(r){if(r&&stMerge({p:r.posted?1:0,r:+r.rused||0})){stSave();postedApply()}}
+function postedApply(){const f=$('#mf');if(!f)return;const gone=POSTED&&!ADM;f.hidden=gone;
+ const k=gone+'|'+canReply();if(postedApply.was!==undefined&&postedApply.was!==k)msgs(MSG);      // the reply arrows follow what this device may still do
+ postedApply.was=k}
 /* ---- visitor messages on / off. The BACKEND is the real lock; this only shows it. Staff can always post. ---- */
 function msgForm(){const f=$('#mf');if(!f)return;const stop=MLOCK&&!ADM,note=$('#mlocknote'),bar=$('#mlockbar');
- f.classList.toggle('paused',stop);[$('#mn'),$('#mt'),f.querySelector('.btn')].forEach(x=>{if(x)x.disabled=stop});if(stop)setReply(null);
+ f.classList.toggle('paused',stop);[$('#mn'),$('#mt'),f.querySelector('.btn')].forEach(x=>{if(x)x.disabled=stop});if(stop)COMP=null;
  note.replaceChildren();
  if(stop){note.append(el('b','','Messages are paused for now'),el('span','','إرسال الرسائل متوقف حاليًا'));note.lastChild.lang='ar';note.lastChild.dir='rtl'}
  else if(ADM)note.append(el('b','','Posting as '+(ROLE=='founder'?'the Founder':'the Graduation Team')),el('span','',MLOCK?'Visitors can\'t post right now.':'Your name gets a badge.'));
@@ -666,33 +706,30 @@ function msgCard(m,i){const nm=clean(m.name,30)||'Anonymous',tx=clean(m.message,
  if(okd){const wh=el('div','when'),tm=el('small','tm'),ag=el('span','ago'),a=agoTxt(t);ag.dataset.t=+t;ag.textContent=a?' · '+a:'';tm.append(el('span','',tmFmt(t)),ag);
   wh.append(el('small','mdt',t.getDate()+' '+MON[t.getMonth()]+(t.getFullYear()!==new Date().getFullYear()?' '+t.getFullYear():'')),tm);wh.title=t.toLocaleString('en-GB',{dateStyle:'long',timeStyle:'short'});hd.append(wh)}
  hd.append(who);
- const p=el('p','mt'+(/[\u0600-\u06FF]/.test(tx)?' ar':''));p.dir='auto';p.append(...linkify(tx));if(isPin(m))c.append(el('small','pinb','\uD83D\uDCCC PINNED'));if(m.hid)c.append(el('small','hidb','\uD83D\uDE48 HIDDEN FROM VISITORS · مخفية عن الزوار'));if(m.reply)c.append(replyLine(m));c.append(hd,p);return c}
-/* the notes sit in ONE row that scrolls sideways (swipe / drag on a phone, the arrows or Shift + wheel on a computer). The arrows only show when there is more to the left / right. */
-function wallNav(){const w=$('#wall'),l=$('#wl'),r=$('#wr');if(!w||!l||!r)return;const max=w.scrollWidth-w.clientWidth,x=w.scrollLeft;l.hidden=!(max>4&&x>4);r.hidden=!(max>4&&x<max-4||MORE&&max>4)}
-const fitWall=wallNav;
-{const l=$('#wl'),r=$('#wr'),go=d=>{const w=$('#wall');w.scrollBy({left:d*Math.max(220,w.clientWidth*.8),behavior:RM?'auto':'smooth'})};if(l)l.onclick=()=>go(-1);if(r)r.onclick=()=>go(1)}
+ const p=el('p','mt'+(/[\u0600-\u06FF]/.test(tx)?' ar':''));p.dir='auto';p.append(...linkify(tx));if(isPin(m))c.append(el('small','pinb','\uD83D\uDCCC PINNED'));if(m.hid)c.append(el('small','hidb','\uD83D\uDE48 HIDDEN FROM VISITORS · مخفية عن الزوار'));c.append(hd,p);return c}
+function fitWall(){const w=$('#wall'),k=w.children,n=MSG_SHOW-($('#pinwrap').hidden?0:1);w.style.maxHeight='';if(k.length<=n||!k[n].classList.contains('msg'))return;      // a pinned note sits above the box and takes one of the slots
+ const cs=getComputedStyle(w),g=parseFloat(cs.rowGap)||0,pb=parseFloat(cs.paddingBottom)||0;w.style.maxHeight=(k[n].offsetTop-g+pb)+'px'}      // exactly 4 notes tall
 function addCards(to){const w=$('#wall'),pw=$('#pinwrap');                      // draw SORTED[SHOWN..to)
  SORTED.slice(SHOWN,to).forEach((m,k)=>{const i=SHOWN+k,c=msgCard(m,i);c.tabIndex=0;c.setAttribute('role','button');c.setAttribute('aria-label','React to the message from '+clean(m.name,30));c.setAttribute('aria-expanded','false');if(m.id)c.dataset.id=m.id;
   if(msgFirst){c.classList.add('in');c.style.animationDelay=Math.min(i,5)*80+'ms'}
-  c.onclick=e=>{if(!e.target.closest('button'))toggleRx(c,m)};c.onkeydown=e=>{if(e.target===c&&(e.key=='Enter'||e.key==' ')){e.preventDefault();toggleRx(c,m)}};rxFoot(c,m);
+  c.onclick=e=>{if(!e.target.closest('button,.thr'))toggleRx(c,m)};c.onkeydown=e=>{if(e.target===c&&(e.key=='Enter'||e.key==' ')){e.preventDefault();toggleRx(c,m)}};rxFoot(c,m);drawThread(m,c);
   if(m.id)c.append(kebab('message',m));      // admin / founder only (CSS hides it for visitors): pin · block device · delete, in one ⋮ menu
   (i===0&&isPin(m)?pw:w).append(c)});      // the pinned note lives ABOVE the scrolling box: the rest scrolls below it with the normal gap and never slides under it
  SHOWN=Math.max(SHOWN,to)}
-function msgs(M,where){const all=sortedMsgs(M),w=$('#wall'),pw=$('#pinwrap'),st=w.scrollLeft;w.replaceChildren();pw.replaceChildren();
- REPLIES={};all.forEach(x=>{if(x.reply)REPLIES[x.reply]=(REPLIES[x.reply]||0)+1});
+function msgs(M,where){const all=sortedMsgs(M),w=$('#wall'),pw=$('#pinwrap'),st=w.scrollTop;w.replaceChildren();pw.replaceChildren();
  SORTED=all;SHOWN=0;SHOW_N=where=='top'?SHOW_STEP:where=='end'?all.length:Math.max(SHOW_N,SHOW_STEP);      // a new note / a re-sort starts from the top; a background refresh keeps what was drawn
  if(!all.length)w.append(el('p','empty','No notes yet. Be the first to leave one ✨'));
  addCards(Math.min(all.length,SHOW_N));
- pw.hidden=!(all.length&&isPin(all[0]));if(all.length)msgFirst=false;fitWall();w.scrollLeft=where=='top'?0:where=='end'?w.scrollWidth:st;      // new notes / re-sort jump to the right end; background refreshes keep your place
- const tot=Math.max(all.length,TOTAL?TOTAL+(ADM?HID.length:0):0);$('#mcnt').textContent=tot+(TOTAL?'':MORE?'+':'')+(tot==1?' message':' messages')+(tot>MSG_SHOW?' · swipe to read them all':'');
+ pw.hidden=!(all.length&&isPin(all[0]));if(all.length)msgFirst=false;fitWall();w.scrollTop=where=='top'?0:where=='end'?w.scrollHeight:st;      // new notes / re-sort jump to the right end; background refreshes keep your place
+ const tot=Math.max(all.length,TOTAL?TOTAL+(ADM?HID.filter(h=>!h.reply).length:0):0);$('#mcnt').textContent=tot+(TOTAL?'':MORE?'+':'')+(tot==1?' message':' messages')+(tot>MSG_SHOW?' · scroll to read them all':'');
  mMore();if(msgSort=='old'&&MORE&&!MLOAD&&!MFAIL)loadOlder(true);else requestAnimationFrame(wallMore)}      // oldest-first needs every page: fetch them all
 /* the reader nears the end of what is drawn: draw the next slice; nothing left to draw: fetch the next page of older notes */
 function wallMore(){const w=$('#wall');if(!w||!SORTED.length)return;
- if(w.scrollWidth-w.scrollLeft-w.clientWidth>1200)return;
+ if(w.scrollHeight-w.scrollTop-w.clientHeight>1800)return;
  if(SHOWN<SORTED.length){addCards(Math.min(SORTED.length,SHOWN+SHOW_STEP));SHOW_N=Math.max(SHOW_N,SHOWN);requestAnimationFrame(wallMore);return}
  if(MORE&&!MLOAD&&!MFAIL)loadOlder()}
 let wallTick=0;const queueWallMore=()=>{if(!wallTick)wallTick=requestAnimationFrame(()=>{wallTick=0;wallMore()})};
-$('#wall').addEventListener('scroll',()=>{queueWallMore();wallNav()},{passive:true});
+$('#wall').addEventListener('scroll',queueWallMore,{passive:true});
 function mMore(){const b=$('#mmore');if(!b)return;b.hidden=!(MORE&&(MLOAD||MFAIL));b.disabled=!!MLOAD;b.textContent=MLOAD?'LOADING OLDER NOTES…':'COULD NOT LOAD · TAP TO RETRY'}      // normally invisible: older notes load by themselves; it only shows progress / a retry after an error
 function withOlder(rp){const w=rp.messages||[],ids=new Set(w.map(m=>String(m.id)));
  const lo=w.reduce((a,m)=>{const d=String(m.date||'');return d&&(!a||d<a)?d:a},'');
@@ -714,13 +751,12 @@ $('#msort').onchange=e=>{msgSort=e.target.value;MFAIL=0;msgs(MSG,'top')};
 addEventListener('resize',()=>requestAnimationFrame(fitWall));addEventListener('load',fitWall);if(document.fonts){document.fonts.ready.then(fitWall);document.fonts.addEventListener&&document.fonts.addEventListener('loadingdone',fitWall)}      // re-measure once the handwriting fonts arrive
 setInterval(()=>$$('#wall .ago').forEach(s=>{const a=agoTxt(+s.dataset.t);s.textContent=a?' · '+a:''}),60000);
 $('#mf').onsubmit=async e=>{e.preventDefault();if(MLOCK&&!ADM)return toast(errText('locked'));const n=clean($('#mn').value,30),t=clean($('#mt').value,240);if(!n||!t)return;
- if(!ADM&&POSTED)return postedApply();      // this device already used its one note
- const rp=REPLY,form=e.target,btn=form.querySelector('.btn'),tmp={name:n,message:t,date:new Date().toISOString(),badge:ADM?(ROLE=='founder'?'founder':'team'):''};
- if(rp){tmp.reply=rp.id;tmp.rname=rp.name;tmp.rtext=rp.text}
- if(btn)btn.disabled=true;MSG.unshift(tmp);if(TOTAL)TOTAL++;msgs(MSG,msgSort=='new'?'top':'end');form.reset();setReply(null);       // shown right away; the server catches up in the background
- const pl={action:'message',name:n,message:t};if(rp)pl.reply=rp.id;if(ADM)pl.key=ADK;const r=await api(pl);if(btn)btn.disabled=false;
- if(!r.ok&&!r.demo){MSG=MSG.filter(m=>m!==tmp);if(TOTAL)TOTAL--;msgs(MSG);$('#mn').value=n;$('#mt').value=t;if(rp&&r.error!=='gone'&&!(r.error=='locked'&&!ADM))setReply(rp);if(r.error=='locked'){MLOCK=true;msgForm()}if(r.error=='once'){markPosted(true);toast(errText('once'),7000);return}return r.error=='banned'?showBan(r):toast(errText(r.error))}
- if(r.item)Object.assign(tmp,r.item);if(!ADM)markPosted(!r.demo);msgs(MSG);toast(r.demo?'Posted (demo: connect the Backend link to keep it).':'Your message is live!')};
+ if(!ADM&&POSTED)return postedApply();      // this device already used its one main note
+ const form=e.target,btn=form.querySelector('.btn'),tmp={name:n,message:t,date:new Date().toISOString(),badge:ADM?(ROLE=='founder'?'founder':'team'):''};
+ if(btn)btn.disabled=true;MSG.unshift(tmp);if(TOTAL)TOTAL++;msgs(MSG,msgSort=='new'?'top':'end');form.reset();       // shown right away; the server catches up in the background
+ const pl={action:'message',name:n,message:t};if(ADM)pl.key=ADK;const r=await api(pl);if(btn)btn.disabled=false;
+ if(!r.ok&&!r.demo){MSG=MSG.filter(m=>m!==tmp);if(TOTAL)TOTAL--;msgs(MSG);$('#mn').value=n;$('#mt').value=t;if(r.error=='locked'){MLOCK=true;msgForm()}if(r.error=='once'){markUsed('m',true);toast(errText('once'),7000);return}return r.error=='banned'?showBan(r):toast(errText(r.error))}
+ if(r.item)Object.assign(tmp,r.item);if(!ADM){markUsed('m',!r.demo);rememberName(n)}msgs(MSG);toast(r.demo?'Posted (demo: connect the Backend link to keep it).':'Your message is live!')};
 
 /* ---- events ---- */
 (function(){const z=n=>String(n).padStart(2,'0'),f=t=>''+t.getFullYear()+z(t.getMonth()+1)+z(t.getDate())+'T'+z(t.getHours())+z(t.getMinutes())+'00';
@@ -858,7 +894,7 @@ const CID=(()=>{try{let c=sessionStorage.getItem('cid');if(!c){c=Math.random().t
    Every request has a time limit (a hung request can never freeze a button) and every write carries a request id (rid): the backend performs a request only once,
    so an automatic retry after a slow or dropped answer can never post, love or vote twice. */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function errText(c){return({wait:'Please wait a few seconds before posting again.',image:'That photo could not be used. Try a smaller or different one.',empty:'Please fill in every field.',busy:'The server is busy for a moment. Try again in a few seconds.',locked:'Messages are paused for now · إرسال الرسائل متوقف حاليًا',perm:'The founder has not allowed admins to do this.',once:'لقد تركتَ رسالتك بالفعل، فلكل جهاز رسالة واحدة فقط · Your one note is already on the wall.',hiddenmsg:'Show this note to visitors first.',gone:'The message you replied to is no longer there.',refresh:'Please refresh the page (Ctrl+F5) and try again.',key:'The staff key was not accepted. Reopen your admin / founder link.',founder:'Only the founder link can do this.',server:'The server had a problem. Try again in a moment.',net:'Could not reach the server. Check your connection and try again.',badjson:'The backend is not set up correctly. Re-deploy it (README).',many:'A post can hold up to 10 photos.',video:'That video could not be saved. Try another one.',videofile:'That video is too large or not supported. Try a shorter clip.',late:'Too late to add photos to that post. Make a new one.',noauth:'Only the device that made the post can add photos to it.',action:'The backend needs the updated Code.gs (README, section 14).'})[c]||'Could not send. Try again.'}
+function errText(c){return({wait:'Please wait a few seconds before posting again.',image:'That photo could not be used. Try a smaller or different one.',empty:'Please fill in every field.',busy:'The server is busy for a moment. Try again in a few seconds.',locked:'Messages are paused for now · إرسال الرسائل متوقف حاليًا',perm:'The founder has not allowed admins to do this.',once:'Your one note is already on the wall.',rlimit:'You have used both of your replies on this device.',hiddenmsg:'Show this note to visitors first.',gone:'The message you replied to is no longer there.',refresh:'Please refresh the page (Ctrl+F5) and try again.',key:'The staff key was not accepted. Reopen your admin / founder link.',founder:'Only the founder link can do this.',server:'The server had a problem. Try again in a moment.',net:'Could not reach the server. Check your connection and try again.',badjson:'The backend is not set up correctly. Re-deploy it (README).',many:'A post can hold up to 10 photos.',video:'That video could not be saved. Try another one.',videofile:'That video is too large or not supported. Try a shorter clip.',late:'Too late to add photos to that post. Make a new one.',noauth:'Only the device that made the post can add photos to it.',action:'The backend needs the updated Code.gs (README, section 14).'})[c]||'Could not send. Try again.'}
 const rid=()=>{const a=new Uint8Array(10);crypto.getRandomValues(a);return[...a].map(x=>(x%36).toString(36)).join('')};
 async function api(b,o){if(!BACKEND.enabled)return{ok:0,demo:1};o=o||{};await DEVP;const tries=o.tries||2,ms=o.timeout||40000,body=JSON.stringify({dev:DEV,...b,cid:CID,rid:b.rid||rid()});let last={ok:0,error:'net'};
  for(let i=0;i<tries;i++){if(i)await sleep(1200*i);
@@ -888,7 +924,7 @@ function build(px,rp){const ph=[...rp.map(vp),...px];if(!ph.length)ph.push(...ME
  ph.forEach((p,i)=>{o.push(p);if(i%3==2&&ev.length)o.push(ev.shift())});return o.concat(ev)}
 /* admin: open  yoursite/#admin  and enter the key. The key is checked by the backend; nothing is unlocked on a wrong key.
    AS = who the admin posts as: 'official' (the site's own page) or 'me' (this device's normal visitor profile) — the two never mix. */
-let ADM=false,ADK='',AS='official',ROLE='',MLOCK=false,MHIDE=false,AHIDE=false,REPLY=null;postedApply();      // a device that already used its one note never sees the form again.try{AS=sessionStorage.getItem('aud_as')=='me'?'me':'official'}catch(e){}
+let ADM=false,ADK='',AS='official',ROLE='',MLOCK=false,MHIDE=false,AHIDE=false;postedApply();      // a device that already used its one note never sees the form again.try{AS=sessionStorage.getItem('aud_as')=='me'?'me':'official'}catch(e){}
 /* ---- blocking a device from posting. The browser keeps an anonymous id (DEV); the backend remembers which id wrote each message / photo, so the admin or founder can block it from messages, photos or both, for any span.
    Blocked people can still browse everything; when they try to post they see how long the block is and how much is left. Admin or founder lifts a block early from "BLOCKED DEVICES". ---- */
 const addCal=(t0,Y,M)=>{const d=new Date(t0),day=d.getUTCDate();d.setUTCDate(1);d.setUTCFullYear(d.getUTCFullYear()+Y);d.setUTCMonth(d.getUTCMonth()+M);d.setUTCDate(Math.min(day,new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate()));return d.getTime()};      // same calendar maths as the backend
@@ -948,7 +984,9 @@ $('#bl').addEventListener('close',()=>clearInterval(blT));$('#blx').onclick=()=>
 async function del(type,id){const what=type=='photo'?'photo':type=='note'?'post':'message';
  if(!await ask('Delete this '+what+'?','It disappears for everyone'+(type=='message'?'.':', along with its comments and loves.')))return;
  const r=await api({action:'delete',type,id,key:ADK});if(!r.ok){toast('Not deleted. Check the admin key.');return}
- if(type=='photo'){const near=VALL.findIndex(x=>x.id==id);MEM=MEM.filter(m=>m.id!=id);board();if(VW.open&&!VW.classList.contains('solo'))vRefresh(near)}else{const wasHid=HID.some(m=>m.id==id);MSG=MSG.filter(m=>m.id!=id);OLDER=OLDER.filter(m=>m.id!=id);WIN=WIN.filter(m=>m.id!=id);HID=HID.filter(m=>m.id!=id);if(TOTAL&&!wasHid)TOTAL--;msgs(MSG)}
+ if(type=='photo'){const near=VALL.findIndex(x=>x.id==id);MEM=MEM.filter(m=>m.id!=id);board();if(VW.open&&!VW.classList.contains('solo'))vRefresh(near)}else{const rid=String(id),gone=new Set([rid]);HID.forEach(h=>{if(h.reply&&String(h.reply)===rid)gone.add(String(h.id))});      // deleting a note deletes its replies too
+  const wasVisibleTop=MSG.some(m=>String(m.id)===rid);MSG.concat(HID).forEach(x=>{if(x.replies)x.replies=x.replies.filter(r=>String(r.id)!==rid)});
+  const keep=x=>!gone.has(String(x.id));MSG=MSG.filter(keep);OLDER=OLDER.filter(keep);WIN=WIN.filter(keep);HID=HID.filter(keep);if(TOTAL&&wasVisibleTop)TOTAL--;msgs(MSG)}
  toast('Deleted.')}
 /* staff links: yoursite/#admin (graduation team) and yoursite/#founder (the founder). Each asks for its own key; the BACKEND decides who the key belongs to (ROLE).
    Both can delete photos / messages, pin, and block devices; only the founder sees the "pause visitor messages" switch. Messages sent from a staff link carry a badge. */
@@ -970,10 +1008,10 @@ async function adminInit(){const want=location.hash=='#founder'?'founder':locati
   toast(r.demo?'Staff mode (demo: connect the Backend link).':ROLE=='founder'?'Founder mode is on.':'Admin mode is on.')}
  else{try{sessionStorage.removeItem('adk');sessionStorage.removeItem('adr')}catch(e){}toast(r.error=='unset'?'Change ADMIN_KEY / FOUNDER_KEY in Code.gs first.':'Key not accepted.')}}
 adminInit();
-if(BACKEND.enabled&&!/^#(admin|founder)$/.test(location.hash))api({action:'bancheck'},{tries:1,timeout:15000}).then(r=>{if(r&&r.ok&&r.posted&&!ADM)markPosted(true)}).catch(()=>{});      // the backend knows the device too: a cleared browser that kept the device id still hides the form
+if(BACKEND.enabled&&!/^#(admin|founder)$/.test(location.hash))api({action:'bancheck'},{tries:1,timeout:15000}).then(r=>{if(r&&r.ok&&!ADM)markFromServer(r)}).catch(()=>{});      // the backend knows the device too: a cleared browser that kept the device id still hides the form
 function shrink(f){return new Promise((res,rej)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const s=Math.min(1,1200/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.82))};i.onerror=rej;i.src=u})}
 (async()=>{const px=await posts();let cur=BACKEND.enabled?readHome():null,ready=false,psig='',msig='',vsig='';
- const sigP=rp=>h32(JSON.stringify((rp.photos||[]).map(p=>[p.id,p.caption,p.category,p.fileId,p.more||'']))),sigM=rp=>h32(JSON.stringify([(rp.messages||[]).map(m=>[m.id,m.name,m.message,m.date,m.pin||'',m.badge||'',m.reply||'',m.rname||'',m.rtext||'',m.bn||0]),rp.total||0]));
+ const sigP=rp=>h32(JSON.stringify((rp.photos||[]).map(p=>[p.id,p.caption,p.category,p.fileId,p.more||'']))),sigM=rp=>h32(JSON.stringify([(rp.messages||[]).map(m=>[m.id,m.name,m.message,m.date,m.pin||'',m.badge||'',m.reply||'',m.rname||'',m.rtext||'',m.bn||0,(m.replies||[]).map(r=>[r.id,r.name,r.message,r.date,r.rname||'',r.badge||'',r.bn||0])]),rp.total||0]));
  /* paints only what changed, so the board never flashes or replays its drop-in animation when fresh data arrives after the saved copy */
  const paint=rp=>{
   const p=sigP(rp);if(p!==psig){psig=p;MEM=build(px,rp.photos||[]);chipsR();board();if(VW.open&&!VW.classList.contains('solo'))vRefresh()}
