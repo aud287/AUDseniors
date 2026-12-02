@@ -258,6 +258,8 @@ teamBadge: "assets/badge-logo.webp",     // علامة تيم التخرج (غي
 
 **للتحديث:** استبدل `index.html` و`js/app.js` و`css/style.css` و`backend/Code.gs`، وبعدها في Apps Script اعمل Deploy > Manage deployments > Edit > New version > Deploy. (عمود `hide` وعمود `kind` وتاب `MsgDevs` بيتعملوا لوحدهم.)
 
+**كابشن الفريم:** سطرين أو تلاتة تحت الفريم وفوق زرار "CHOOSE YOUR PHOTO" وجنبهم أيقونة نسخ صغيرة. النص في `js/config.js` عند `frameCaption` (سطر لكل سطر، وسيبه `` فاضي لو عايز تخفيه). وهو جوه صندوق الفريم، فبيتقفل مع الفريم لحد `frameOpens`.
+
 ## 16) الفيديو في الذكريات + تغيير اسم Photo إلى Scroll
 **اللي اتغيّر**
 - زرار **Photo** في عارض الذكريات بقى **Scroll** (والـ Grid زي ما هو).

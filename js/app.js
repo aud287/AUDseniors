@@ -433,6 +433,13 @@ $('#af').onsubmit=async e=>{e.preventDefault();if(window.VID&&VID.has())return V
  check();if(has)setInterval(check,30000);
 })();
 
+/* ---- frame caption: 2-3 short lines under the frame with a small copy icon. The text lives in config.js (frameCaption); empty = the caption is hidden.
+   It sits INSIDE the frame box, so the frame lock (the "coming soon" overlay) covers it and its copy button is inert until the frame opens. ---- */
+(function(){const box=$('#frameCap'),p=$('#frameCapText'),b=$('#frameCopy');if(!box||!p||!b)return;
+ const t=G('frameCaption').replace(/\r\n?/g,'\n').split('\n').map(x=>x.trim()).filter(Boolean).join('\n');if(!t)return;
+ p.textContent=t;box.hidden=false;let tm=0;
+ b.onclick=async()=>{await copyText(t,'Caption copied ✓');b.classList.add('done');clearTimeout(tm);tm=setTimeout(()=>b.classList.remove('done'),1600)}})();
+
 /* ---- by the numbers: days since the start date (live) + infinity stats from the Layout gadget ---- */
 const SINCE=new Date(G('since')||'2021-10-10').getTime();
 (function(){const d=Math.max(0,Math.floor((Date.now()-SINCE)/864e5)),tot=Math.max(0,Math.round((GT-SINCE)/864e5)),n=x=>x.toLocaleString('en');

@@ -57,6 +57,7 @@
 <section id="frame" class="rv"><h2>FRAME YOUR PHOTO</h2><p class="sub">Upload your photo, drag to fit the square, and download your own framed picture.</p>
 <div class="framewrap" id="frameWrap">
 <div class="frameStage" id="frameStage"><canvas id="frameCanvas" width="1600" height="1600"></canvas><div class="frameHint" id="frameHint">Tap to add your photo</div></div>
+<div class="frameCap" id="frameCap" hidden><p id="frameCapText" dir="auto"></p><button type="button" class="fcopy" id="frameCopy" aria-label="Copy caption" title="Copy caption"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg></button></div>
 <div class="frameControls">
 <label class="btn" for="frameFile" id="frameChoose">CHOOSE YOUR PHOTO</label><input type="file" id="frameFile" accept="image/*" hidden>
 <div class="zoomRow" id="zoomRow" hidden><span aria-hidden="true">−</span><input type="range" id="frameZoom" min="1" max="3" step="0.01" value="1" aria-label="Zoom photo"/><span aria-hidden="true">+</span></div>
