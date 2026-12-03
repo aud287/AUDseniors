@@ -1633,3 +1633,11 @@ dialog.vw.cine .rl-media,dialog.vw.cine .rl-slide{background:transparent}      /
 .fcopy svg{width:13px;height:13px}.fcopy:hover,.fcopy:focus-visible{background:#8f244026;transform:scale(1.06)}
 .fcopy.done{background:var(--wine);color:#fff}
 .framewrap.locked .frameCap{opacity:.55}
+
+/* ---- staff: edit the frame caption + picture ---- */
+.frameStaff{display:none;justify-content:center;margin-top:16px}.adm .frameStaff{display:flex}
+.fe-l{display:block;margin:12px 0 6px;font:700 13px/1.3 'DM Sans',sans-serif;color:var(--ink)}.fe-l small{font-weight:500;opacity:.65;margin-left:6px}
+#fecap,#feopen{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #8f244033;border-radius:12px;background:#fff;color:var(--ink);font:500 14px/1.6 'DM Sans',var(--ar),sans-serif;resize:vertical}
+.fe-pv{display:flex;align-items:center;gap:14px}
+.fe-pv img{flex:none;width:110px;height:110px;object-fit:contain;border-radius:12px;border:1px solid #8f244033;background:repeating-conic-gradient(#e8e0d4 0 25%,#fff 0 50%) 0 0/16px 16px}
+.fe-pr{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.fe-pr small{font-size:12px;opacity:.75}.fe-pr small.bad{color:#b3261e;opacity:1}

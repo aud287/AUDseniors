@@ -20,6 +20,7 @@ const FOUNDER_KEY = 'Bntawakl2030**';   // the FOUNDER's secret (yoursite/#found
 const SHEET_ID = '1tJ_KcZX9P7Od9zWN0_APuiSqGRlP2mwnhnw7LMR_mCo';
 const FOLDER = 'Class2026 Photos';        // Drive folder (created automatically)
 const MAX_B64 = 4000000;                  // max photo size (base64 chars)
+const MAX_FRAME_B64 = 9000000;            // max size of a replacement frame picture (a square PNG with a transparent middle)
 const MAX_VID = 48000000;                 // max video size in BYTES (the browser trims to 3 minutes and compresses to stay under this)
 const MAX_VID_SEC = 185;                  // longest video a post may declare (3 minutes + a little slack)
 const VID_MIME = ['video/mp4', 'video/webm'];
@@ -149,6 +150,10 @@ function pubModel() {                                    // the whole thread str
   const pub = m => { const x = pubMsg(m), rs = by[String(m.id)]; if (rs) x.replies = rs.map(r => { const y = pubMsg(r); y.reply = repRoot[String(r.id)]; return y; }); return x; };
   return { all: all, byId: byId, tops: tops, reps: reps, repRoot: repRoot, vis: vis, visSet: visSet, by: by, pub: pub };
 }
+function setGet(k) { const f = find('Settings', 'key', k); return f ? String(f.o.value) : null; }        // small named values (null = never set)
+function setPut(k, v) { const f = find('Settings', 'key', k); if (f) setRow('Settings', f.row, { value: String(v) }); else put('Settings', { key: k, value: String(v) }); }
+function setDel(k) { dropRows('Settings', x => String(x.key) === k); }
+function frameCfg() { const c = setGet('frameCap'), f = setGet('frameFile') || '', o = setGet('frameOpens'); return (c === null && !f && o === null) ? null : { cap: c, file: f, opens: o }; }      // staff-chosen Frame caption + picture + unlock time (null = the default from config.js; opens '' = no lock at all)
 function lockOn() { const f = find('Settings', 'key', 'msgLock'); return !!f && String(f.o.value) === '1'; }          // are visitor messages paused?
 const DEV_RE = /^[a-z0-9]{6,32}$/i;
 function devId(v) { v = String(v || ''); return DEV_RE.test(v) ? v : ''; }                                // the id a browser keeps for itself (anonymous, random)
@@ -340,7 +345,7 @@ function buildPub() {
   const P = tailRows('Photos', PHOTO_WINDOW);
   const votes = {}; rows('Votes').forEach(r => { const k = r.poll + '_' + r.option; votes[k] = (votes[k] || 0) + 1; });
   return { at: Date.now(), locked: lockOn() ? 1 : 0, hidden: hideOn() ? 1 : 0, photos: P.list.slice().reverse().map(r => ({ id: String(r.id), name: r.name, category: r.category, caption: r.caption, date: r.date, fileId: r.fileId, uid: String(r.uid || ''), bn: devId(r.dev) ? 1 : 0, more: String(r.more || ''), badge: String(r.badge || ''), video: String(r.video || ''), vdur: Number(r.vdur) || 0 })),
-    messages: msgs, votes: votes, oldest: win.length ? String(win[0].id) : '', more: M.vis.length > win.length ? 1 : 0, total: M.vis.length };      // total = how many VISIBLE main notes exist (older ones load as the reader scrolls)
+    fr: frameCfg(), messages: msgs, votes: votes, oldest: win.length ? String(win[0].id) : '', more: M.vis.length > win.length ? 1 : 0, total: M.vis.length };      // total = how many VISIBLE main notes exist (older ones load as the reader scrolls)
 }
 function buildAll() { return { d: buildPub(), cnt: readCounts(), win: windowIds(msgOrder(), photoOrder()) }; }
 function loadAll(wantV) {                               // the cached public data, rebuilt if missing / too old. Normal page loads never touch a sheet. -> {v, pub, mr} (pub / mr are strings, or null when wantV already matches)
@@ -370,6 +375,10 @@ function patch(fn) {                                                          //
   let d; try { d = JSON.parse(b.str); fn(d); } catch (e) { bump(); return; }
   if (!blobPut('pub', JSON.stringify(d), b.at)) bump();
 }
+function frameImage() {                                  // the staff-chosen frame picture as a data URL: the page falls back to it if the browser refuses the Drive link on its canvas
+  const id = setGet('frameFile'); if (!id) return out({ ok: 0 });
+  try { const b = DriveApp.getFileById(id).getBlob(); return out({ ok: 1, data: 'data:image/png;base64,' + Utilities.base64Encode(b.getBytes()) }); } catch (x) { return out({ ok: 0 }); }
+}
 function msgPage(p) {                                                         // older notes, one page: ?scope=msgs&before=<id of the oldest note you have>. Hidden notes are skipped on the server; every note comes with its visible replies
   const before = clean(p.before, 40), M = pubModel(), idx = M.vis.findIndex(m => String(m.id) === before);
   if (idx < 0) return out({ ok: 1, messages: [], mr: {}, oldest: '', more: 0, gone: 1, total: M.vis.length });
@@ -380,6 +389,7 @@ function msgPage(p) {                                                         //
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.scope === 'msgs') return msgPage(p);
+  if (p.scope === 'frame') return frameImage();
   try { maybeFold(); } catch (err) { console.error(err); }
   const a = loadAll(p.v ? String(p.v) : '');
   if (!a.pub) return out({ ok: 1, same: 1, v: a.v });                          // the caller already has this exact version: send nothing else
@@ -646,6 +656,23 @@ const ACT = {
     }
     setRow('Messages', m.row, { pin: d.pin ? '1' : '' });
     return out({ ok: 1 });                                 // the cached public data is rebuilt automatically after a write that does not patch it
+  },
+  frameset(d) {                                            // admin or founder: change the caption and / or the picture of "Frame Your Photo" for everyone. reset = back to what config.js says
+    const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
+    if (d.reset === true || d.reset === 1) { trashFile(setGet('frameFile')); setDel('frameCap'); setDel('frameFile'); setDel('frameOpens'); return out({ ok: 1, fr: null }); }
+    let cap = null, img = String(d.image || '');
+    if (d.cap !== undefined && d.cap !== null) cap = String(d.cap).replace(/\r\n?/g, '\n').replace(/[<>]/g, '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4).join('\n').slice(0, 400);
+    if (img && (img.indexOf('data:image/png;base64,') !== 0 || img.length > MAX_FRAME_B64)) return out({ ok: 0, error: 'image' });      // checked BEFORE anything is saved
+    let opens = null;
+    if (d.opens !== undefined && d.opens !== null) { opens = String(d.opens).trim(); if (opens && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(opens)) return out({ ok: 0, error: 'opens' }); }      // local date-time like 2026-12-06T18:00 ('' = unlocked now)
+    if (cap !== null) setPut('frameCap', cap);
+    if (opens !== null) setPut('frameOpens', opens);
+    if (img) {
+      const f = folder().createFile(Utilities.newBlob(Utilities.base64Decode(img.split(',')[1]), 'image/png', 'frame-' + Date.now() + '.png'));
+      f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      trashFile(setGet('frameFile')); setPut('frameFile', f.getId());
+    }
+    return out({ ok: 1, fr: frameCfg() });
   },
   hidemsg(d) {                                             // admin or founder: hide ONE message from visitors / show it again (nothing is deleted; staff always see it). Not the same as msghide, which hides the whole section
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });

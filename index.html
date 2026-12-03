@@ -65,7 +65,8 @@
 <p class="fnote">Drag the photo to reposition it · pinch or use the slider to zoom</p>
 </div>
 <div class="lockOverlay" id="frameLock" hidden><div class="lockBox"><span class="eyebrow">COMING SOON</span><span class="lk" aria-hidden="true">🔒</span><b>Frame Your Photo is Locked</b><p>It unlocks on <span id="frameLockDate"></span> — come back then to add your photo.</p></div></div>
-</div></section>
+</div>
+<div class="frameStaff"><button type="button" class="btn g" id="frameEdit">EDIT FRAME &amp; CAPTION</button></div></section>
 
 <section id="examroad" class="rv"><h2>IN SEARCH OF GRADUATION</h2><p class="sub">Six stops on the map, then the cap goes up. Each one checks itself off once the exam ends.</p>
 <div class="examroad"><div class="stops" id="stops"></div></div></section>
@@ -139,6 +140,16 @@
 <div class="sh-a"><button class="btn dng" id="bdgo" type="submit">BLOCK</button><button class="btn g" type="button" id="bdno">CANCEL</button></div>
 </form></dialog>
 
+<dialog id="fe" class="sheet" aria-labelledby="fet"><form id="fef" class="sh">
+<h3 id="fet">Frame &amp; caption</h3><p class="sh-sub">Saved changes show for everyone.</p>
+<label class="fe-l" for="fecap">Caption <small>two or three short lines · leave empty to hide it</small></label>
+<textarea id="fecap" rows="4" maxlength="400" placeholder="Write the caption here…"></textarea>
+<label class="fe-l" for="feopen">Opens on <small>date &amp; time the frame unlocks · empty = open now</small></label>
+<input type="datetime-local" id="feopen">
+<div class="fe-l">Frame picture <small>a square PNG with a transparent middle</small></div>
+<div class="fe-pv"><img id="fepv" alt="Frame preview" width="120" height="120"><div class="fe-pr"><label class="btn g fe-pick" for="fefile">CHOOSE PICTURE</label><input type="file" id="fefile" accept="image/png,image/webp" hidden><small id="fenote"></small></div></div>
+<div class="sh-a"><button class="btn g" type="button" id="fereset">RESET</button><button class="btn g" type="button" id="fex">CANCEL</button><button class="btn" type="submit" id="fesave">SAVE</button></div>
+</form></dialog>
 <dialog id="bl" class="sheet" aria-labelledby="blt"><div class="sh">
 <h3 id="blt">Blocked devices</h3><p class="sh-sub" id="blsub"></p>
 <ul class="bl-list" id="bllist"></ul>

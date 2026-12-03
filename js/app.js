@@ -375,9 +375,15 @@ $('#af').onsubmit=async e=>{e.preventDefault();if(window.VID&&VID.has())return V
  const hint=$('#frameHint'),fileInp=$('#frameFile'),zoomRow=$('#zoomRow'),zoomSlider=$('#frameZoom'),dlBtn=$('#frameDownload');
  const ctx=canvas.getContext('2d'),S=canvas.width;
  const frameImg=new Image();frameImg.crossOrigin='anonymous';let frameReady=false;
- if(ok(CONFIG.frame)){frameImg.onload=()=>{frameReady=true;draw()};
-  if('IntersectionObserver' in window){const io=new IntersectionObserver(es=>{if(es[0].isIntersecting){frameImg.src=CONFIG.frame;io.disconnect()}},{rootMargin:'600px'});io.observe(stage)}
-  else frameImg.src=CONFIG.frame}
+ const DEF=ok(CONFIG.frame)?CONFIG.frame:'';let want=DEF,seen=false,custom=false,triedData=false;      /* want = the picture to show: the default from config.js, or the one staff chose (Drive link) */
+ const loadFrame=()=>{if(!want||frameImg.getAttribute('src')===want)return;frameReady=false;frameImg.src=want};
+ frameImg.onload=()=>{frameReady=true;draw()};
+ frameImg.onerror=async()=>{if(!custom)return;      /* the staff-chosen picture could not be used on the canvas: ask the backend for it as data, else go back to the default */
+  if(!triedData&&BACKEND.enabled){triedData=true;try{const r=await getJSON(BACKEND.apiUrl+(BACKEND.apiUrl.includes('?')?'&':'?')+'scope=frame',{tries:2,timeout:30000});if(r&&r.ok&&r.data){want=r.data;loadFrame();return}}catch(e){}}
+  custom=false;want=DEF;loadFrame()};
+ if('IntersectionObserver' in window){const io=new IntersectionObserver(es=>{if(es[0].isIntersecting){seen=true;loadFrame();io.disconnect()}},{rootMargin:'600px'});io.observe(stage)}else{seen=true;loadFrame()}
+ window.__frameSet=url=>{custom=!!url;triedData=false;want=url||DEF;if(seen)loadFrame()};      /* '' = back to the default picture */
+ window.__frameSrc=()=>want;
  let img=null,baseScale=1,zoom=1,offX=0,offY=0,drag=null,pinchDist=0,pinchZoom=1,pinchAt=[0,0];
  const pointers=new Map();
  function clampOff(){const dw=img.width*baseScale*zoom,dh=img.height*baseScale*zoom;
@@ -425,20 +431,48 @@ $('#af').onsubmit=async e=>{e.preventDefault();if(window.VID&&VID.has())return V
 /* ---- frame lock: keep Frame Your Photo behind a "coming soon" overlay until the configured date ---- */
 (function(){
  const wrap=$('#frameWrap'),lock=$('#frameLock');if(!wrap||!lock)return;
- const has=ok(CONFIG.frameOpens),openAt=has?new Date(CONFIG.frameOpens).getTime():0;
- if(has)$('#frameLockDate').textContent=fmt(CONFIG.frameOpens);
+ let has=false,openAt=0,val='';
  function check(){const locked=has&&Date.now()<openAt;
   lock.hidden=!locked;wrap.classList.toggle('locked',locked);
   if(locked)wrap.setAttribute('inert','');else wrap.removeAttribute('inert')}
- check();if(has)setInterval(check,30000);
+ function set(v){const s=v==null?(ok(CONFIG.frameOpens)?CONFIG.frameOpens:''):String(v);      /* null = the time from config.js; '' = no lock at all */
+  val=s;has=ok(s);openAt=has?new Date(s).getTime():0;if(has&&!isNaN(openAt))$('#frameLockDate').textContent=fmt(s)+' at '+new Date(openAt).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});else has=false;check()}
+ window.__frameOpens=set;window.__frameOpensVal=()=>val;
+ set(null);setInterval(check,30000);
 })();
 
 /* ---- frame caption: 2-3 short lines under the frame with a small copy icon. The text lives in config.js (frameCaption); empty = the caption is hidden.
    It sits INSIDE the frame box, so the frame lock (the "coming soon" overlay) covers it and its copy button is inert until the frame opens. ---- */
 (function(){const box=$('#frameCap'),p=$('#frameCapText'),b=$('#frameCopy');if(!box||!p||!b)return;
- const t=G('frameCaption').replace(/\r\n?/g,'\n').split('\n').map(x=>x.trim()).filter(Boolean).join('\n');if(!t)return;
- p.textContent=t;box.hidden=false;let tm=0;
- b.onclick=async()=>{await copyText(t,'Caption copied ✓');b.classList.add('done');clearTimeout(tm);tm=setTimeout(()=>b.classList.remove('done'),1600)}})();
+ const norm=x=>String(x||'').replace(/\r\n?/g,'\n').split('\n').map(y=>y.trim()).filter(Boolean).join('\n'),base=norm(G('frameCaption'));let t='',tm=0;
+ const show=v=>{t=norm(v);p.textContent=t;box.hidden=!t};show(base);
+ window.__frameCap=v=>show(v==null?base:v);window.__frameCapText=()=>t;      /* null = the text from config.js; '' = hidden */
+ b.onclick=async()=>{if(!t)return;await copyText(t,'Caption copied ✓');b.classList.add('done');clearTimeout(tm);tm=setTimeout(()=>b.classList.remove('done'),1600)}})();
+
+/* ---- staff (admin / founder): change the Frame caption and picture ---- */
+(function(){const dlg=$('#fe'),btn=$('#frameEdit');if(!dlg||!btn)return;
+ const cap=$('#fecap'),file=$('#fefile'),pv=$('#fepv'),note=$('#fenote'),save=$('#fesave'),opn=$('#feopen');let newImg='',opn0='';
+ const fail=m=>{note.textContent=m;note.classList.add('bad')};
+ function toPng(f){return new Promise((res,rej)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);
+   if(Math.abs(i.width-i.height)>Math.max(2,i.width*.02))return rej(new Error('square'));      /* the frame is drawn on a square: other shapes would be stretched */
+   for(const s of [1600,1280,1024,800]){const d=Math.min(s,i.width),c=document.createElement('canvas');c.width=c.height=d;c.getContext('2d').drawImage(i,0,0,d,d);const url=c.toDataURL('image/png');if(url.length<8.5e6)return res(url)}rej(new Error('big'))};
+   i.onerror=()=>rej(new Error('bad'));i.src=u})}
+ btn.onclick=()=>{newImg='';file.value='';note.textContent='';note.classList.remove('bad');cap.value=window.__frameCapText?__frameCapText():'';opn0=(window.__frameOpensVal&&__frameOpensVal()||'').slice(0,16);opn.value=opn0;pv.src=window.__frameSrc&&__frameSrc()||'';if(!dlg.open)dlg.showModal()};
+ file.onchange=async()=>{const f=file.files[0];if(!f)return;note.classList.remove('bad');note.textContent='Preparing…';
+  try{newImg=await toPng(f);pv.src=newImg;note.textContent='New picture ready · save to apply it'}catch(e){newImg='';file.value='';fail(e.message=='square'?'The picture must be square (1:1).':e.message=='big'?'The picture is too large.':'That picture could not be read.')}};
+ $('#fex').onclick=()=>dlg.close();
+ $('#fef').onsubmit=async e=>{e.preventDefault();if(!ADM)return;save.disabled=true;const pl={action:'frameset',key:ADK,cap:cap.value};if(newImg)pl.image=newImg;if(opn.value!==opn0)pl.opens=opn.value;      /* only a changed time is saved, so an untouched one keeps following config.js */
+  const r=await api(pl,{tries:2,timeout:90000});save.disabled=false;
+  if(!r.ok&&!r.demo){return fail(r.error=='action'?'Update Code.gs and redeploy it first.':r.error=='image'?'That picture was refused (PNG, square, not too large).':r.error=='opens'?'That date and time is not valid.':'Not saved. Check your connection.')}
+  if(window.__frameCap)__frameCap(r.demo?cap.value:(r.fr&&r.fr.cap!=null?r.fr.cap:null));
+  if(newImg&&window.__frameSet)__frameSet(r.demo?newImg:(r.fr&&r.fr.file?FID(r.fr.file,1600):''));
+  if(pl.opens!==undefined&&window.__frameOpens)__frameOpens(r.demo?pl.opens:(r.fr&&r.fr.opens!=null?r.fr.opens:null));
+  dlg.close();toast('Frame saved ✓')};
+ $('#fereset').onclick=async()=>{if(!ADM)return;dlg.close();if(!await ask('Reset the frame?','The caption, the picture and the unlock time go back to the originals.','RESET','KEEP IT'))return;
+  const r=await api({action:'frameset',key:ADK,reset:true},{tries:2,timeout:60000});
+  if(!r.ok&&!r.demo)return toast(r.error=='action'?'Update Code.gs and redeploy it first.':'Not reset. Check your connection.');
+  if(window.__frameCap)__frameCap(null);if(window.__frameSet)__frameSet('');if(window.__frameOpens)__frameOpens(null);toast('Frame reset ✓')};
+})();
 
 /* ---- by the numbers: days since the start date (live) + infinity stats from the Layout gadget ---- */
 const SINCE=new Date(G('since')||'2021-10-10').getTime();
@@ -1017,11 +1051,12 @@ async function adminInit(){const want=location.hash=='#founder'?'founder':locati
 adminInit();
 if(BACKEND.enabled&&!/^#(admin|founder)$/.test(location.hash))api({action:'bancheck'},{tries:1,timeout:15000}).then(r=>{if(r&&r.ok&&!ADM)markFromServer(r)}).catch(()=>{});      // the backend knows the device too: a cleared browser that kept the device id still hides the form
 function shrink(f){return new Promise((res,rej)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const s=Math.min(1,1200/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.82))};i.onerror=rej;i.src=u})}
-(async()=>{const px=await posts();let cur=BACKEND.enabled?readHome():null,ready=false,psig='',msig='',vsig='';
+(async()=>{const px=await posts();let cur=BACKEND.enabled?readHome():null,ready=false,psig='',msig='',vsig='',frsig='';
  const sigP=rp=>h32(JSON.stringify((rp.photos||[]).map(p=>[p.id,p.caption,p.category,p.fileId,p.more||'']))),sigM=rp=>h32(JSON.stringify([(rp.messages||[]).map(m=>[m.id,m.name,m.message,m.date,m.pin||'',m.badge||'',m.reply||'',m.rname||'',m.rtext||'',m.bn||0,(m.replies||[]).map(r=>[r.id,r.name,r.message,r.date,r.rname||'',r.badge||'',r.bn||0])]),rp.total||0]));
  /* paints only what changed, so the board never flashes or replays its drop-in animation when fresh data arrives after the saved copy */
  const paint=rp=>{
   const p=sigP(rp);if(p!==psig){psig=p;MEM=build(px,rp.photos||[]);chipsR();board();if(VW.open&&!VW.classList.contains('solo'))vRefresh()}
+  const fr=rp.fr&&typeof rp.fr=='object'?rp.fr:null,fs=fr?(fr.cap==null?'~':'c'+fr.cap)+'|'+(fr.file||'')+'|'+(fr.opens==null?'~':'o'+fr.opens):'';if(fs!==frsig){frsig=fs;if(window.__frameCap)__frameCap(fr&&fr.cap!=null?fr.cap:null);if(window.__frameSet)__frameSet(fr&&fr.file?FID(fr.file,1600):'');if(window.__frameOpens)__frameOpens(fr&&fr.opens!=null?fr.opens:null)}      /* the Frame caption / picture / unlock time staff chose */
   const lk=!!rp.locked;if(lk!==MLOCK){MLOCK=lk;msgForm()}
   const hd=!!rp.hidden;if(hd!==MHIDE){MHIDE=hd;msgHideApply()}
   mergeRx(rp);const m=sigM(rp);if(m!==msig){msig=m;MSG=BACKEND.enabled?withOlder(rp):MESSAGES;msgs(MSG);if(ADM)loadHid()}
