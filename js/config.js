@@ -7,8 +7,7 @@ window.SITE = {
   logo: "assets/logo.webp",                             // e.g. assets/logo.webp  (empty = "YOUR LOGO" placeholder)
   frame: "assets/frame-26.png",             // square (1:1) PNG with a transparent middle — visitors upload a photo that sits behind it
   frameOpens: "2026-12-06T18:00:00",     // Frame tool stays locked with a "coming soon" overlay until this date/time. Leave "" to unlock it right away.
-  frameCaption: `Your caption goes here: two or three short lines, ready to copy.
-Share your framed photo with the class and add your own words ✨`,      // the 2-3 lines shown under the frame, with a small copy icon. One line of text per line here. Leave `` to hide it.
+  frameCaption: `Your caption goes here`,      // the 2-3 lines shown under the frame, with a small copy icon. One line of text per line here. Leave `` to hide it.
   date: "2026-12-19T13:00:00",           // graduation date & time
   since: "2021-10-10",                   // "days since" counter
   music: "assets/audio/music1.mp3",       // put your mp3 here (plays with the intro)
@@ -20,7 +19,7 @@ Share your framed photo with the class and add your own words ✨`,      // the 
      Put the image in assets/ (square, any size). Empty = the class logo is used. */
   founderBadge: "assets/badge-logo.webp",                   // messages sent from  yoursite/#founder
   teamBadge: "assets/badge-logo.webp",                      // messages sent from  yoursite/#admin  (change this later to your second image, e.g. assets/team-badge.png)
-  backend: "https://script.google.com/macros/s/AKfycbwK5VBoGF8yjz4tY6lYv4c5V5raxXNT1aM8s84SoG-wR9pn59y_HdkwVRQIY2nZiOh4/exec",                           // Google Apps Script Web app URL (see README.md)
+  backend: "https://script.google.com/macros/s/AKfycbxDr1b1zrrBS4to0pdH6wRXxtB6rbXP0iFQZGW9F61QSdf8InH-qGMKrvJIup7wgWhi/exec",                           // Google Apps Script Web app URL (see README.md)
 
   intro: `SENIORS 2026
 5 years. 10 semesters. One dream.
