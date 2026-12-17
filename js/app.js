@@ -624,6 +624,7 @@ function toggleRx(c,m){if(!m.id)return;const was=c.classList.contains('rx-open')
   if(cr.bottom>wr.bottom-30)w.scrollBy({top:cr.bottom-wr.bottom+34,behavior:'smooth'})}}
 const rxDraw=id=>{const q='.msg[data-id="'+String(id).replace(/"/g,'')+'"]',c=$('#pinwrap '+q+',#wall '+q),m=msgById(id);if(c&&m)rxFoot(c,m);lkDraw(id)};      // a wall note's chips, and every ♥ counter showing this photo
 const RECHK={};const RXB={},RXD={},RXBASE={};                           // per message: a request is in flight · a newer tap is waiting · the state to go back to if the server refuses
+let keepRx=()=>{};      // writes a confirmed total into the saved copy, so the next visit does not paint the old number
 const RX_NO=['nomsg','emoji','noauth','action'];          // the only answers that mean "this can never work"; anything else (busy, network, server) is retried
 function react(m,key){const id=m.id;if(!id)return;const prev=MINE[id]||'';if(prev===key)return;
  if(!RXB[id])RXBASE[id]={c:Object.assign({},RX[id]||{}),m:prev};
@@ -634,7 +635,7 @@ function react(m,key){const id=m.id;if(!id)return;const prev=MINE[id]||'';if(pre
    A busy server or a bad connection never takes the tap back: it stays on screen, is kept on this device and is sent again (a few times now, and again on the next visit). */
 async function syncRx(id){if(RXB[id]){RXD[id]=1;return}RXB[id]=1;
  try{for(let n=0;;){RXD[id]=0;const sent=MINE[id]||'';const r=await api({action:'msgreact',id:String(id),emoji:sent,dev:DEV},{tries:3});
-  if(r.ok||r.demo){if(RXD[id]||(MINE[id]||'')!==sent)continue;delete PEND[id];delete RXBASE[id];RXT[id]=Date.now();saveMine();if(r.counts)RX[id]=r.counts;rxDraw(id);return}
+  if(r.ok||r.demo){if(RXD[id]||(MINE[id]||'')!==sent)continue;delete PEND[id];delete RXBASE[id];RXT[id]=Date.now();saveMine();if(r.counts)RX[id]=r.counts;keepRx(id);rxDraw(id);return}
   if(RX_NO.indexOf(r.error)>=0){const b=RXBASE[id];if(b){RX[id]=b.c;if(b.m)MINE[id]=b.m;else delete MINE[id]}delete PEND[id];delete RXBASE[id];saveMine();RXD[id]=0;rxDraw(id);console.warn('reaction refused',r);
    toast(r.error=='nomsg'?'That message / photo is no longer there.':r.error=='action'?'Reactions need the updated backend (Code.gs).':'Could not save your reaction.',ADM?9000:undefined);return}
   if(++n>=6){console.warn('reaction will be retried later',r);return}               // stays in PEND: sent again when the page comes back online / on the next visit
@@ -1075,6 +1076,9 @@ function shrink(f){return new Promise((res,rej)=>{const i=new Image(),u=URL.crea
    if(rp.same)return;                                         // what is on screen is already the latest
    cur=rp;saveHome(rp);show(rp)}
   finally{busy=0}}
+ keepRx=id=>{if(!cur)return;const s=cur.mr=cur.mr||{};if(RX[id])s[id]=Object.assign({},RX[id]);else delete s[id];saveHome(cur)};
+ /* other people's reactions: ask every 25-35 s, only while the messages are on screen and nobody is writing a reply (the answer is tiny when nothing changed) */
+ setInterval(()=>{if(document.hidden||!ready||COMP)return;const r=$('#wall').getBoundingClientRect();if(r.height&&r.bottom>0&&r.top<innerHeight)refresh()},25000+Math.random()*10000);
  refresh().then(flushPend);                                   // taps that were not confirmed last time are sent again
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&Date.now()-lastOk>60000){n=0;refresh()}});      // coming back to the tab: catch up (a cheap "same?" question when nothing changed)
  addEventListener('online',()=>{flushPend();n=0;refresh()})})();
