@@ -635,6 +635,7 @@ function react(m,key){const id=m.id;if(!id)return;const prev=MINE[id]||'';if(pre
    A busy server or a bad connection never takes the tap back: it stays on screen, is kept on this device and is sent again (a few times now, and again on the next visit). */
 async function syncRx(id){if(RXB[id]){RXD[id]=1;return}RXB[id]=1;
  try{for(let n=0;;){RXD[id]=0;const sent=MINE[id]||'';const r=await api({action:'msgreact',id:String(id),emoji:sent,dev:DEV},{tries:3});
+  if(r.blocked){delete MINE[id];delete PEND[id];delete RXBASE[id];RXD[id]=0;RXT[id]=Date.now();saveMine();if(r.counts)RX[id]=r.counts;else delete RX[id];keepRx(id);rxDraw(id);return}      // the server did not keep this tap: it simply takes it back, nothing is shown
   if(r.ok||r.demo){if(RXD[id]||(MINE[id]||'')!==sent)continue;delete PEND[id];delete RXBASE[id];RXT[id]=Date.now();saveMine();if(r.counts)RX[id]=r.counts;keepRx(id);rxDraw(id);return}
   if(RX_NO.indexOf(r.error)>=0){const b=RXBASE[id];if(b){RX[id]=b.c;if(b.m)MINE[id]=b.m;else delete MINE[id]}delete PEND[id];delete RXBASE[id];saveMine();RXD[id]=0;rxDraw(id);console.warn('reaction refused',r);
    toast(r.error=='nomsg'?'That message / photo is no longer there.':r.error=='action'?'Reactions need the updated backend (Code.gs).':'Could not save your reaction.',ADM?9000:undefined);return}
