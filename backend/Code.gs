@@ -5,6 +5,7 @@
    (2) a photo post can hold up to 10 pictures (column `more` in Photos, extra pictures are added one request at a time by `photoadd`),
    (3) a reply keeps the FULL text of the message it answers, (4) the blocked-devices list keeps the FULL name + text/caption.
    Setup: README.md.  Paste this file, keep your own ADMIN_KEY / FOUNDER_KEY, then Deploy > Manage deployments > Edit > New version.
+   REACTION BLOCKS (added on top of v7): paste a device code in column A of the new 'ReactBlocks' tab (sheet only, no screen shows it). Its reactions are deleted and it can never react again; its taps just don't stick. Optional: run installReactBlockTrigger() once so a new row applies instantly.
    (Running setup() once is optional: missing tabs are created automatically and old reaction data is converted by itself the first time it is needed.)
 
    WHY v4 EXISTS — the wall reactions used to vanish after a refresh once the site got busy (about 1000 reactions in):
@@ -51,6 +52,7 @@ const HEAD = {
   MsgState: ['msg', 'dev', 'emoji', 'date'],                // STATE: one row per (message, device) = that device's current reaction (emoji '' = removed). Rows are reused, never duplicated. (The tab 'MsgReactions' of earlier versions is only READ, once, to import old reactions: it is never written, so a Google Sheets Table / dropdown rules on it can not break anything)
   MsgCounts: ['msg', 'love', 'haha', 'sad', 'wow', 'party', 'grad'], // reaction totals per message (derived from MsgState on every fold)
   MsgInbox: ['line'],                                      // taps waiting to be folded: emoji|messageId|deviceId|time
+  ReactBlocks: ['dev', 'date', 'note'],                     // REACTION BLOCKS (sheet only, no screen of the site shows it): paste a device code (the 'dev' column of MsgState) into column A. That device's reactions are all deleted and it can never add one again. It sees nothing different on the site: its tap simply does not stick. Delete the row to lift the block
   AdminVisits: ['date', 'deviceId', 'link', 'deviceType', 'platform', 'browser', 'userAgent'] // one row per opening of #admin or #founder
 };
 /* The old posts page (Users, Reactions, Comments, Notes, PollVotes tabs) was removed from the site. Those tabs are left exactly as they are in your sheet;
@@ -220,7 +222,7 @@ function importLegacy() {                               // old reactions -> MsgS
   const last = {}, order = []; old.forEach(r => { const k = String(r[0]) + '|' + String(r[1]); if (!(k in last)) order.push(k); last[k] = [String(r[0]), String(r[1]), String(r[2] || ''), String(r[3] || '')]; });   // the last row of a pair is that device's current reaction
   const st = tab('MsgState'), slr = st.getLastRow(), have = {}, ok = validIds();
   if (slr > 1) st.getRange(2, 1, slr - 1, 2).getValues().forEach(r => have[String(r[0]) + '|' + String(r[1])] = 1);
-  const add = order.filter(k => !have[k]).map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]]);
+  const bl = blockedSet(true), add = order.filter(k => !have[k]).map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]] && !bl[r[1]]);
   if (add.length) { const to = slr + add.length, mx = st.getMaxRows(); if (to > mx) st.insertRowsAfter(mx, Math.max(500, to - mx)); txt(st.getRange(slr + 1, 1, add.length, 4)).setValues(add); }
   return add.length;
 }
@@ -232,6 +234,47 @@ function migrateOnce() {                                // once per backend gene
   importLegacy(); recount();
   if (f) setRow('Settings', f.row, { value: '1' }); else put('Settings', { key: 'mr6', value: '1' });
   c.put('mr6ok', '1', 21600);
+}
+/* ---------- reaction blocks: a device code pasted in the ReactBlocks tab (column A) can no longer react ----------
+   Nothing about this is shown on the site (not to visitors, not to admin / founder). The blocked device sees a normal site: when it taps a reaction the tap just does not stick. */
+function blockedList(fresh) {                          // the device codes listed in column A of ReactBlocks (spaces removed, anything that is not a device code ignored)
+  const c = cache(); if (!fresh) { const g = c.get('rbl'); if (g != null) { try { return JSON.parse(g); } catch (e) {} } }
+  const t = tab('ReactBlocks'), lr = t.getLastRow(), list = [];
+  if (lr >= 1) t.getRange(1, 1, lr, 1).getValues().forEach(r => { const v = String(r[0] == null ? '' : r[0]).replace(/\s+/g, ''); if (DEV_RE.test(v) && list.indexOf(v) < 0) list.push(v); });
+  try { c.put('rbl', JSON.stringify(list), 20); } catch (e) {}
+  return list;
+}
+function blockedSet(fresh) { const s = {}; blockedList(fresh).forEach(v => { s[v] = 1; }); return s; }
+function syncBlocks(force) {                            // CALLER HOLDS THE LOCK. Deletes every stored reaction of the blocked devices and rebuilds the totals (only when the list changed, or when forced)
+  const list = blockedList(true), sig = 's:' + list.join(','), c = cache();
+  if (!force && c.get('rbsig') === sig) return 0;
+  let n = 0;
+  if (list.length) { const set = {}; list.forEach(v => { set[v] = 1; }); n = dropRows('MsgState', x => !!set[String(x.dev)]).length; }
+  if (n || force) recount(); else bump();
+  try { c.put('rbsig', sig, 21600); } catch (e) {}
+  return n;
+}
+function maybeBlocks() {                                // a reader notices a change of the list: at most one look every 15 seconds, never waits for a busy lock
+  const c = cache(); if (c.get('rbchk')) return; c.put('rbchk', '1', 15);
+  const sig = 's:' + blockedList(true).join(','); if (c.get('rbsig') === sig) return;
+  const lock = LockService.getScriptLock(); let got = false;
+  try { got = lock.tryLock(500); } catch (x) {}
+  if (!got) return;
+  try { syncBlocks(false); } catch (err) { noteErr('syncBlocks', err); } finally { lock.releaseLock(); }
+}
+function blockedReply(id) {                             // the answer a blocked device gets: "ok" with the REAL totals (its own tap is not in them) + a flag the page uses to take its tap back
+  let cn = {}; try { const b = blobGet('mr'); cn = (b ? JSON.parse(b.str) : readCounts())[id] || {}; } catch (e) {}
+  return out({ ok: 1, counts: cn, blocked: 1 });
+}
+function applyReactBlocks() {                           // run from the editor (or by the optional edit trigger): applies the ReactBlocks list right now
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try { const n = syncBlocks(true); Logger.log('ReactBlocks applied: ' + blockedList(true).length + ' device(s) blocked, ' + n + ' stored reaction(s) deleted.'); } finally { lock.releaseLock(); }
+}
+function onReactBlockEdit(e) { try { if (e && e.range && e.range.getSheet().getName() === 'ReactBlocks') applyReactBlocks(); } catch (x) { noteErr('onReactBlockEdit', x); } }
+function installReactBlockTrigger() {                   // OPTIONAL: run once from the editor. Makes a new row in ReactBlocks take effect the moment you type it (without it, it takes effect within seconds of the next visit / tap)
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'onReactBlockEdit') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('onReactBlockEdit').forSpreadsheet(SHEET_ID).onEdit().create();
+  Logger.log('OK: edits of the ReactBlocks tab now apply at once.');
 }
 function msgOrder() {                                   // ids of every message in sheet order + the pinned one ('' if none)
   const t = tab('Messages'), lr = t.getLastRow(); if (lr < 2) return { ids: [], pin: '' };
@@ -277,6 +320,7 @@ function mrStr(cnt, win) {                              // the small public blob
 function mrPut(cnt, win) { return blobPut('mr', mrStr(cnt, win)); }
 function fold() {                                       // CALLER HOLDS THE LOCK. Applies every tap waiting in the inbox in one pass. -> {cnt, valid} | null (nothing was waiting)
   migrateOnce();
+  syncBlocks(false); const bl = blockedSet(true);       // blocked devices: their stored reactions are already deleted, and their taps below are thrown away
   const inb = tab('MsgInbox'), ilr = inb.getLastRow(); if (ilr < 2) return null;
   const t0 = Date.now();
   const lines = inb.getRange(2, 1, ilr - 1, 1).getValues().map(r => String(r[0]));
@@ -288,7 +332,7 @@ function fold() {                                       // CALLER HOLDS THE LOCK
   lines.forEach(L => {                                  // in the order the taps arrived: the last tap of a device on a message wins
     const p = L.split('|'); if (p.length < 4) return;
     const em = p[0] === 'none' ? '' : p[0], msg = p[1], dev = p[2];
-    if ((em && MSG_EMO.indexOf(em) < 0) || !valid[msg] || !DEV_RE.test(dev)) return;     // unknown / deleted message or a bad line: dropped
+    if ((em && MSG_EMO.indexOf(em) < 0) || !valid[msg] || !DEV_RE.test(dev) || bl[dev]) return;     // unknown / deleted message or a bad line: dropped
     const k = msg + '|' + dev, i = idx.get(k);
     if (i === undefined) { if (em) { idx.set(k, sv.length + add.length); add.push([msg, dev, em, p[3] || '']); } return; }
     if (i >= sv.length) { add[i - sv.length][2] = em; return; }
@@ -310,6 +354,7 @@ function msgReact(d) {                                  // a tap on a wall messa
   if (!id || !DEV_RE.test(dev)) return out({ ok: 0, error: 'noauth' });
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return out({ ok: 0, error: 'nomsg' });
   if (em && MSG_EMO.indexOf(em) < 0) return out({ ok: 0, error: 'emoji' });
+  if (blockedSet(false)[dev]) return blockedReply(id);   // blocked from reacting: nothing is stored, the page takes its tap back
   const lock = LockService.getScriptLock(), w0 = Date.now();
   try { lock.waitLock(REACT_WAIT); } catch (x) { return out({ ok: 0, error: 'busy' }); }
   const queued = Date.now() - w0 > 150;                 // had to wait for the lock = other taps are lining up behind this one
@@ -391,6 +436,7 @@ function doGet(e) {
   if (p.scope === 'msgs') return msgPage(p);
   if (p.scope === 'frame') return frameImage();
   try { maybeFold(); } catch (err) { console.error(err); }
+  try { maybeBlocks(); } catch (err) { console.error(err); }
   const a = loadAll(p.v ? String(p.v) : '');
   if (!a.pub) return out({ ok: 1, same: 1, v: a.v });                          // the caller already has this exact version: send nothing else
   return raw('{"ok":1,"v":"' + a.v + '",' + a.pub.slice(1, -1) + ',"mr":' + a.mr + '}');
@@ -744,7 +790,7 @@ function compactState() {                              // MsgState back to ONE r
   const v = t.getRange(2, 1, lr - 1, 4).getValues(), last = {}, order = [];
   v.forEach(r => { const k = String(r[0]) + '|' + String(r[1]); if (!(k in last)) order.push(k); last[k] = [String(r[0]), String(r[1]), String(r[2] || ''), String(r[3] || '')]; });
   const ok = validIds();
-  const keep = order.map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]]);
+  const bl = blockedSet(true), keep = order.map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]] && !bl[r[1]]);
   t.getRange(2, 1, lr - 1, 4).clearContent();
   if (keep.length) txt(t.getRange(2, 1, keep.length, 4)).setValues(keep);
   return keep.length;
