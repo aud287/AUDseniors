@@ -19,7 +19,7 @@ window.SITE = {
      Put the image in assets/ (square, any size). Empty = the class logo is used. */
   founderBadge: "assets/badge-logo.webp",                   // messages sent from  yoursite/#founder
   teamBadge: "assets/badge-logo.webp",                      // messages sent from  yoursite/#admin  (change this later to your second image, e.g. assets/team-badge.png)
-  backend: "https://script.google.com/macros/s/AKfycbyTNxa7-HR48K0VuNdgRdTM1Za-QhynjsSR1n4R3D5nPGZSoG8yWRNUfi8lCWKDpzJ9/exec",                           // Google Apps Script Web app URL (see README.md)
+  backend: "https://script.google.com/macros/s/AKfycbyOVjZgeUSE5uN0NF_2Sxc5MZkolBad4_gmGgLxtVrylO8DnfMHxpVwI4W6yjhomEWB/exec",                           // Google Apps Script Web app URL (see README.md)
 
   intro: `SENIORS 2026
 5 years. 10 semesters. One dream.
