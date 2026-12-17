@@ -256,9 +256,10 @@ function tallies(state, valid) {                        // state rows [msg, dev,
 }
 function writeCounts(cnt) {                             // MsgCounts = the totals, rewritten in one go (it only has one row per message that has reactions)
   const t = tab('MsgCounts'), lr = t.getLastRow();
-  if (lr > 1) t.getRange(2, 1, lr - 1, MSG_COUNT_COLS).clearContent();
   const list = Object.keys(cnt).map(m => [m].concat(MSG_EMO.map(e => String(cnt[m][e] || 0))));
   if (list.length) { const to = 1 + list.length, mx = t.getMaxRows(); if (to > mx) t.insertRowsAfter(mx, Math.max(500, to - mx)); txt(t.getRange(2, 1, list.length, MSG_COUNT_COLS)).setValues(list); }
+  const used = 1 + list.length;                          // write first, then clear only the leftover rows: a reader never finds the totals empty
+  if (lr > used) t.getRange(used + 1, 1, lr - used, MSG_COUNT_COLS).clearContent();
 }
 function recount() {                                    // rebuild MsgCounts from the state rows (safe to run any time from the editor: it repairs any drift)
   const t = tab('MsgState'), lr = t.getLastRow(), valid = validIds();
@@ -271,8 +272,7 @@ function readCounts() {                                 // MsgCounts -> {msg: {e
   return cnt;
 }
 function mrStr(cnt, win) {                              // the small public blob: counts of the messages the page shows
-  const o = {}; Object.keys(cnt).forEach(m => { if (win[m]) o[m] = cnt[m]; });
-  return JSON.stringify(o);
+  return JSON.stringify(cnt);                            // ALL totals: a window by sheet rows (hidden notes + replies included) left visible notes without their reactions
 }
 function mrPut(cnt, win) { return blobPut('mr', mrStr(cnt, win)); }
 function fold() {                                       // CALLER HOLDS THE LOCK. Applies every tap waiting in the inbox in one pass. -> {cnt, valid} | null (nothing was waiting)
