@@ -52,7 +52,7 @@ const HEAD = {
   MsgState: ['msg', 'dev', 'emoji', 'date'],                // STATE: one row per (message, device) = that device's current reaction (emoji '' = removed). Rows are reused, never duplicated. (The tab 'MsgReactions' of earlier versions is only READ, once, to import old reactions: it is never written, so a Google Sheets Table / dropdown rules on it can not break anything)
   MsgCounts: ['msg', 'love', 'haha', 'sad', 'wow', 'party', 'grad'], // reaction totals per message (derived from MsgState on every fold)
   MsgInbox: ['line'],                                      // taps waiting to be folded: emoji|messageId|deviceId|time
-  ReactBlocks: ['dev', 'date', 'note'],                     // REACTION BLOCKS (sheet only, no screen of the site shows it): paste a device code (the 'dev' column of MsgState) into column A. That device's reactions are all deleted and it can never add one again. It sees nothing different on the site: its tap simply does not stick. Delete the row to lift the block
+  ReactBlocks: ['dev', 'date', 'note', 'by'],                     // REACTION BLOCKS (sheet only, no screen of the site shows it): paste a device code (the 'dev' column of MsgState) into column A. That device's reactions are all deleted and it can not add one again. The admin page has a REACTION BLOCKS list that edits this same tab. Column B (the 'date' header) is OPTIONAL: leave it empty = blocked for ever; type a date there = blocked until the end of that day. It sees nothing different on the site: its tap simply does not stick. Delete the row to lift the block
   AdminVisits: ['date', 'deviceId', 'link', 'deviceType', 'platform', 'browser', 'userAgent'] // one row per opening of #admin or #founder
 };
 /* The old posts page (Users, Reactions, Comments, Notes, PollVotes tabs) was removed from the site. Those tabs are left exactly as they are in your sheet;
@@ -222,7 +222,7 @@ function importLegacy() {                               // old reactions -> MsgS
   const last = {}, order = []; old.forEach(r => { const k = String(r[0]) + '|' + String(r[1]); if (!(k in last)) order.push(k); last[k] = [String(r[0]), String(r[1]), String(r[2] || ''), String(r[3] || '')]; });   // the last row of a pair is that device's current reaction
   const st = tab('MsgState'), slr = st.getLastRow(), have = {}, ok = validIds();
   if (slr > 1) st.getRange(2, 1, slr - 1, 2).getValues().forEach(r => have[String(r[0]) + '|' + String(r[1])] = 1);
-  const bl = blockedSet(true), add = order.filter(k => !have[k]).map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]] && !bl[r[1]]);
+  const bl = blockedSet(true), add = order.filter(k => !have[k]).map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]] && !bl[String(r[1]).toLowerCase()]);
   if (add.length) { const to = slr + add.length, mx = st.getMaxRows(); if (to > mx) st.insertRowsAfter(mx, Math.max(500, to - mx)); txt(st.getRange(slr + 1, 1, add.length, 4)).setValues(add); }
   return add.length;
 }
@@ -237,10 +237,20 @@ function migrateOnce() {                                // once per backend gene
 }
 /* ---------- reaction blocks: a device code pasted in the ReactBlocks tab (column A) can no longer react ----------
    Nothing about this is shown on the site (not to visitors, not to admin / founder). The blocked device sees a normal site: when it taps a reaction the tap just does not stick. */
-function blockedList(fresh) {                          // the device codes listed in column A of ReactBlocks (spaces removed, anything that is not a device code ignored)
+function blockRows() {                                  // every row of ReactBlocks that holds a device code: {code, dev (lower case), end (ms, 0 = for ever), note, by, row, live}
+  const t = tab('ReactBlocks'), lr = t.getLastRow(), list = [], now = Date.now(); if (lr < 1) return list;
+  t.getRange(1, 1, lr, Math.min(4, Math.max(3, t.getMaxColumns()))).getValues().forEach((r, i) => {
+    const code = String(r[0] == null ? '' : r[0]).replace(/\s+/g, ''); if (!DEV_RE.test(code)) return;
+    let end = 0, x = r[1];                              // column B (optional): the block lasts UNTIL this date (the whole day). Empty / not a date = blocked for ever
+    if (x instanceof Date) end = x.getTime() + (x.getHours() === 0 && x.getMinutes() === 0 ? 864e5 : 0);
+    else if (String(x || '').trim()) { const q = Date.parse(String(x).trim()); if (!isNaN(q)) end = q + (/\d:\d/.test(String(x)) ? 0 : 864e5); }
+    list.push({ code: code, dev: code.toLowerCase(), end: end, note: String(r[2] == null ? '' : r[2]), by: String(r[3] == null ? '' : r[3]), row: i + 1, live: !end || end > now });
+  });
+  return list;
+}
+function blockedList(fresh) {                           // the LIVE blocked device codes, lower case (a short cache keeps the tap path fast)
   const c = cache(); if (!fresh) { const g = c.get('rbl'); if (g != null) { try { return JSON.parse(g); } catch (e) {} } }
-  const t = tab('ReactBlocks'), lr = t.getLastRow(), list = [];
-  if (lr >= 1) t.getRange(1, 1, lr, 1).getValues().forEach(r => { const v = String(r[0] == null ? '' : r[0]).replace(/\s+/g, ''); if (DEV_RE.test(v) && list.indexOf(v) < 0) list.push(v); });
+  const list = []; blockRows().forEach(r => { if (r.live && list.indexOf(r.dev) < 0) list.push(r.dev); });
   try { c.put('rbl', JSON.stringify(list), 20); } catch (e) {}
   return list;
 }
@@ -249,18 +259,31 @@ function syncBlocks(force) {                            // CALLER HOLDS THE LOCK
   const list = blockedList(true), sig = 's:' + list.join(','), c = cache();
   if (!force && c.get('rbsig') === sig) return 0;
   let n = 0;
-  if (list.length) { const set = {}; list.forEach(v => { set[v] = 1; }); n = dropRows('MsgState', x => !!set[String(x.dev)]).length; }
+  if (list.length) { const set = {}; list.forEach(v => { set[v] = 1; }); n = dropRows('MsgState', x => !!set[String(x.dev).toLowerCase()]).length; }
   if (n || force) recount(); else bump();
   try { c.put('rbsig', sig, 21600); } catch (e) {}
   return n;
 }
-function maybeBlocks() {                                // a reader notices a change of the list: at most one look every 15 seconds, never waits for a busy lock
+function sweepBlocks() {                               // CALLER HOLDS THE LOCK. Deletes any reaction row of a blocked device, however it got there (e.g. an old deployment that does not know the list)
+  const set = blockedSet(true); if (!Object.keys(set).length) return 0;
+  const n = dropRows('MsgState', x => !!set[String(x.dev).toLowerCase()]).length; if (n) recount(); return n;
+}
+function maybeBlocks() {                                // a reader notices a change of the list (every 15 s at most) and sweeps stray rows (every 5 min): never waits for a busy lock
   const c = cache(); if (c.get('rbchk')) return; c.put('rbchk', '1', 15);
-  const sig = 's:' + blockedList(true).join(','); if (c.get('rbsig') === sig) return;
+  const sig = 's:' + blockedList(true).join(','), changed = c.get('rbsig') !== sig, due = !c.get('rbswp');
+  if (!changed && !due) return;
+  if (!changed && sig === 's:') { c.put('rbswp', '1', 300); return; }
   const lock = LockService.getScriptLock(); let got = false;
   try { got = lock.tryLock(500); } catch (x) {}
   if (!got) return;
-  try { syncBlocks(false); } catch (err) { noteErr('syncBlocks', err); } finally { lock.releaseLock(); }
+  try { if (changed) syncBlocks(false); sweepBlocks(); c.put('rbswp', '1', 300); } catch (err) { noteErr('syncBlocks', err); } finally { lock.releaseLock(); }
+}
+function diagnoseBlocks() {                             // run from the editor: shows what was read from ReactBlocks and how many reaction rows each blocked device has in MsgState
+  const list = blockedList(true); Logger.log('ReactBlocks: ' + list.length + ' device code(s) read: ' + (list.join(', ') || 'none'));
+  const t = tab('ReactBlocks'), lr = t.getLastRow(); if (lr >= 1) t.getRange(1, 1, lr, 1).getValues().forEach((r, i) => { const v = String(r[0] == null ? '' : r[0]); if (v.trim() && !DEV_RE.test(v.replace(/\s+/g, ''))) Logger.log('Row ' + (i + 1) + ' is NOT a valid device code: "' + v + '"'); });
+  const st = tab('MsgState'), n = st.getLastRow(), v = n > 1 ? st.getRange(2, 1, n - 1, 4).getValues() : [];
+  list.forEach(d => { const mine = v.filter(r => String(r[1]).toLowerCase() === d); Logger.log(d + ' -> ' + mine.length + ' row(s) in MsgState' + (mine.length ? ', last at ' + mine[mine.length - 1][3] : '')); });
+  Logger.log('If a blocked code still has rows that come back after a sweep, a second deployment (old version) is writing them: Deploy > Manage deployments, and use ONE deployment on the newest version.');
 }
 function blockedReply(id) {                             // the answer a blocked device gets: "ok" with the REAL totals (its own tap is not in them) + a flag the page uses to take its tap back
   let cn = {}; try { const b = blobGet('mr'); cn = (b ? JSON.parse(b.str) : readCounts())[id] || {}; } catch (e) {}
@@ -332,7 +355,7 @@ function fold() {                                       // CALLER HOLDS THE LOCK
   lines.forEach(L => {                                  // in the order the taps arrived: the last tap of a device on a message wins
     const p = L.split('|'); if (p.length < 4) return;
     const em = p[0] === 'none' ? '' : p[0], msg = p[1], dev = p[2];
-    if ((em && MSG_EMO.indexOf(em) < 0) || !valid[msg] || !DEV_RE.test(dev) || bl[dev]) return;     // unknown / deleted message or a bad line: dropped
+    if ((em && MSG_EMO.indexOf(em) < 0) || !valid[msg] || !DEV_RE.test(dev) || bl[dev.toLowerCase()]) return;     // unknown / deleted message or a bad line: dropped
     const k = msg + '|' + dev, i = idx.get(k);
     if (i === undefined) { if (em) { idx.set(k, sv.length + add.length); add.push([msg, dev, em, p[3] || '']); } return; }
     if (i >= sv.length) { add[i - sv.length][2] = em; return; }
@@ -346,7 +369,7 @@ function fold() {                                       // CALLER HOLDS THE LOCK
   SpreadsheetApp.flush();
   mrPut(cnt, windowIds(mo, po));
   const c = cache(), dur = Date.now() - t0; c.put('fold_at', String(Date.now() + Math.max(FOLD_GAP, 2 * dur)), 60);     // next fold allowed from here
-  return { cnt: cnt, valid: valid };
+  return { cnt: cnt, valid: valid, blocked: bl };
 }
 function foldDue() { const t = Number(cache().get('fold_at') || 0); return Date.now() >= t; }
 function msgReact(d) {                                  // a tap on a wall message. Its own fast path: it never reads the sheets except through a fold
@@ -354,7 +377,7 @@ function msgReact(d) {                                  // a tap on a wall messa
   if (!id || !DEV_RE.test(dev)) return out({ ok: 0, error: 'noauth' });
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return out({ ok: 0, error: 'nomsg' });
   if (em && MSG_EMO.indexOf(em) < 0) return out({ ok: 0, error: 'emoji' });
-  if (blockedSet(false)[dev]) return blockedReply(id);   // blocked from reacting: nothing is stored, the page takes its tap back
+  if (blockedSet(false)[dev.toLowerCase()]) return blockedReply(id);   // blocked from reacting: nothing is stored, the page takes its tap back
   const lock = LockService.getScriptLock(), w0 = Date.now();
   try { lock.waitLock(REACT_WAIT); } catch (x) { return out({ ok: 0, error: 'busy' }); }
   const queued = Date.now() - w0 > 150;                 // had to wait for the lock = other taps are lining up behind this one
@@ -362,6 +385,7 @@ function msgReact(d) {                                  // a tap on a wall messa
     inboxAdd((em || 'none') + '|' + id + '|' + dev + '|' + new Date().toISOString());
     let r = null;
     if (!queued || foldDue()) { try { r = fold(); } catch (err) { noteErr('fold(tap)', err); } }   // quiet site: fold at once (the tap shows for everybody immediately). Busy site: one fold per FOLD_GAP handles the whole queue. A failed fold is harmless: the tap is safe in the inbox and the next fold applies it
+    if (r && r.blocked[dev.toLowerCase()]) return blockedReply(id);                  // blocked since the cached list was read: nothing was stored (fold dropped the tap)
     if (r && !r.valid[id]) return out({ ok: 0, error: 'nomsg' });                    // the message was deleted meanwhile
     return out(r ? { ok: 1, counts: r.cnt[id] || {} } : { ok: 1, pending: 1 });
   } catch (err) { console.error(err); return out({ ok: 0, error: 'server', detail: String(err).slice(0, 160) }); }
@@ -460,7 +484,7 @@ function doPost(e) {
     hit = again(); if (hit) return hit;                                        // an earlier try of this same request finished while we waited
     PATCHED = false;
     const res = A(d, new Date().toISOString(), rid || Utilities.getUuid().slice(0, 8)), body = res.getContent(), ok = body.indexOf('"ok":1') > -1;
-    if (ok && !PATCHED && ['auth', 'bancheck', 'listbans', 'ban', 'unban', 'hiddenmsgs'].indexOf(d.action) < 0) bump();     // writes that did not patch the public data throw it away
+    if (ok && !PATCHED && ['auth', 'bancheck', 'listbans', 'rblist', 'ban', 'unban', 'hiddenmsgs'].indexOf(d.action) < 0) bump();     // writes that did not patch the public data throw it away
     if (ok && rid && d.action !== 'hiddenmsgs') { try { c.put('rid_' + rid, body, RID_TTL); } catch (x) { } }      // the request-id copy must never turn a finished action into an error (the cache refuses values over 100 KB)
     return res;
   } catch (err) { console.error(err); return out({ ok: 0, error: 'server', detail: String(err).slice(0, 160) }); }
@@ -672,6 +696,34 @@ const ACT = {
       .sort((a, b) => a.until - b.until);
     return out({ ok: 1, now: now, bans: list });
   },
+  rblist(d) {                                              // FOUNDER only: the devices blocked from reacting (live blocks only)
+    if (role(d.key) !== 'founder') return out({ ok: 0, error: 'action' });      // FOUNDER only: an admin key gets the same answer as for an action that does not exist
+    const me = role(d.key), seen = {}, list = [];
+    blockRows().forEach(r => { if (!r.live || seen[r.dev]) return; seen[r.dev] = 1; list.push({ dev: r.code, until: r.end, note: r.note, locked: me !== 'founder' && r.by === 'founder' ? 1 : 0 }); });
+    return out({ ok: 1, now: Date.now(), blocks: list });
+  },
+  rbadd(d) {                                               // FOUNDER only: block a device code from reacting (optionally until the end of a day). Its stored reactions are deleted at once
+    if (role(d.key) !== 'founder') return out({ ok: 0, error: 'action' });      // FOUNDER only: an admin key gets the same answer as for an action that does not exist
+    const code = String(d.dev || '').replace(/\s+/g, ''); if (!DEV_RE.test(code)) return out({ ok: 0, error: 'devcode' });
+    let until = ''; if (d.until) { until = String(d.until); if (!/^\d{4}-\d{2}-\d{2}$/.test(until) || isNaN(Date.parse(until))) return out({ ok: 0, error: 'span' }); if (Date.parse(until) + 864e5 <= Date.now()) return out({ ok: 0, error: 'past' }); }
+    const by = role(d.key) === 'founder' ? 'founder' : 'admin', low = code.toLowerCase(), mine = blockRows().filter(r => r.dev === low);
+    if (by !== 'founder' && mine.some(r => r.live && r.by === 'founder')) return out({ ok: 0, error: 'founderlock' });
+    if (mine.length) dropRows('ReactBlocks', x => String(x.dev).replace(/\s+/g, '').toLowerCase() === low);      // blocking the same device again replaces its earlier row
+    put('ReactBlocks', { dev: code, date: until, note: clean(d.note, 80), by: by });
+    cache().remove('rbl'); const n = syncBlocks(false);
+    return out({ ok: 1, removed: n });
+  },
+  rbdel(d) {                                               // FOUNDER only: lift a reaction block
+    if (role(d.key) !== 'founder') return out({ ok: 0, error: 'action' });      // FOUNDER only: an admin key gets the same answer as for an action that does not exist
+    const low = String(d.dev || '').replace(/\s+/g, '').toLowerCase(), mine = blockRows().filter(r => r.dev === low);
+    if (role(d.key) !== 'founder' && mine.some(r => r.live && r.by === 'founder')) return out({ ok: 0, error: 'founderlock' });
+    if (mine.length) {
+      dropRows('ReactBlocks', x => String(x.dev).replace(/\s+/g, '').toLowerCase() === low);
+      if (mine.some(r => r.row === 1)) { try { tab('ReactBlocks').getRange(1, 1).setValue('dev'); } catch (e) {} }      // a code pasted over the header cell
+    }
+    cache().remove('rbl'); bump();
+    return out({ ok: 1 });
+  },
   msghide(d) {                                             // FOUNDER, or an ADMIN while the founder allows it (admhideperm): hide / show the whole MESSAGES section on the site (all messages stay stored)
     const s = adminState(d.key); if (s !== 'ok') return out({ ok: 0, error: s });
     if (role(d.key) !== 'founder' && !admHideOn()) return out({ ok: 0, error: 'perm', ahide: 0 });
@@ -790,7 +842,7 @@ function compactState() {                              // MsgState back to ONE r
   const v = t.getRange(2, 1, lr - 1, 4).getValues(), last = {}, order = [];
   v.forEach(r => { const k = String(r[0]) + '|' + String(r[1]); if (!(k in last)) order.push(k); last[k] = [String(r[0]), String(r[1]), String(r[2] || ''), String(r[3] || '')]; });
   const ok = validIds();
-  const bl = blockedSet(true), keep = order.map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]] && !bl[r[1]]);
+  const bl = blockedSet(true), keep = order.map(k => last[k]).filter(r => MSG_EMO.indexOf(r[2]) >= 0 && DEV_RE.test(r[1]) && ok[r[0]] && !bl[String(r[1]).toLowerCase()]);
   t.getRange(2, 1, lr - 1, 4).clearContent();
   if (keep.length) txt(t.getRange(2, 1, keep.length, 4)).setValues(keep);
   return keep.length;

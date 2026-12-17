@@ -87,7 +87,7 @@
 <div class="pinwrap" id="pinwrap" hidden></div>
 <div class="wall" id="wall" role="region" aria-label="Messages from the class"></div>
 <div class="row"><span id="mcnt" class="cnt"></span><button type="button" class="btn g" id="mmore" hidden>LOAD OLDER NOTES</button></div>
-<div class="mlockbar" id="mlockbar" hidden><span id="mlockst"></span><span class="mlk-b"><button type="button" class="btn g" id="mlock"></button><button type="button" class="btn g" id="mhide"></button><button type="button" class="btn g" id="ahp" hidden></button><button type="button" class="btn g" id="banman">🚫 BLOCKED DEVICES</button></span></div>
+<div class="mlockbar" id="mlockbar" hidden><span id="mlockst"></span><span class="mlk-b"><button type="button" class="btn g" id="mlock"></button><button type="button" class="btn g" id="mhide"></button><button type="button" class="btn g" id="ahp" hidden></button><button type="button" class="btn g" id="banman">🚫 BLOCKED DEVICES</button><button type="button" class="btn g" id="rbman" hidden>🚫 REACTION BLOCKS</button></span></div>
 <form id="mf" class="glass"><p class="mlocknote" id="mlocknote" role="status" hidden></p><div class="oncenote"><img src="assets/icons/scroll.webp" alt="" width="34" height="34" decoding="async"><p lang="en">One note per device — a keepsake. Write something worth remembering</p></div><input id="mn" maxlength="30" placeholder="Name / Nickname" aria-label="Name" required="required"/><textarea id="mt" maxlength="240" rows="3" placeholder="Write something for the class…" aria-label="Message" required="required"></textarea><button class="btn">POST MESSAGE</button></form></section>
 
 <section id="events" class="rv"><h2>WHAT'S HAPPENING?</h2><p class="sub">Save the dates.</p><div class="evs" id="ev"></div></section>
@@ -155,8 +155,14 @@
 <ul class="bl-list" id="bllist"></ul>
 <div class="sh-a"><button class="btn g" type="button" id="blx">CLOSE</button></div>
 </div></dialog>
+<dialog id="rb" class="sheet" aria-labelledby="rbt"><div class="sh">
+<h3 id="rbt">Reaction blocks · حظر التفاعل</h3><p class="sh-sub" id="rbsub"></p>
+<div class="rb-f"><input id="rbdev" type="text" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Device code · كود الجهاز" dir="ltr"><input id="rbnote" type="text" maxlength="80" autocomplete="off" placeholder="Note (optional) · ملاحظة"><label class="fe-l" for="rbuntil">Until <small>optional · empty = blocked for ever · يترك فارغًا للحظر الدائم</small></label><input id="rbuntil" type="date"><button class="btn" type="button" id="rbadd">BLOCK FROM REACTING</button></div>
+<ul class="bl-list" id="rblist"></ul>
+<div class="sh-a"><button class="btn g" type="button" id="rbx">CLOSE</button></div>
+</div></dialog>
 <script src="js/config.js?v=20"></script>
-<script src="js/app.js?v=25"></script>
+<script src="js/app.js?v=27"></script>
 <script src="js/video.js?v=4"></script>
 </body>
 </html>

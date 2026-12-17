@@ -706,6 +706,7 @@ function msgForm(){const f=$('#mf');if(!f)return;const stop=MLOCK&&!ADM,note=$('
 /* ---- show / hide the whole MESSAGES section. Visitors see nothing at all (section + menu link gone); staff still see it, marked, so they can switch it back. Nothing is deleted. ---- */
 function msgHideApply(){const s=$('#messages'),l=$('#nvmsg'),FD=ADM&&(ROLE=='founder'||AHIDE),hid=MHIDE&&!FD;      /* the founder, and the admins the founder allowed, control this section */
  if(s){s.hidden=hid;s.classList.toggle('mhid',MHIDE&&FD)}if(l)l.hidden=hid;const b=$('#mhide');if(b){b.hidden=!FD;b.textContent=MHIDE?'👁 SHOW MESSAGES ON SITE':'🙈 HIDE MESSAGES FROM SITE'}
+ const rbm=$('#rbman');if(rbm)rbm.hidden=!(ADM&&ROLE=='founder');      /* reaction blocks: the founder only, the admin never sees it */
  const ap=$('#ahp');if(ap){ap.hidden=!(ADM&&ROLE=='founder');ap.textContent=AHIDE?'👥 ADMINS CAN HIDE / SHOW MESSAGES: ON':'👥 ADMINS CAN HIDE / SHOW MESSAGES: OFF'}
  const bar=$('#mlockbar');if(bar)bar.classList.toggle('mhidden',MHIDE)}
 $('#mhide').onclick=async()=>{if(!ADM||!(ROLE=='founder'||AHIDE))return;const b=$('#mhide'),want=!MHIDE;b.disabled=true;
@@ -1024,6 +1025,27 @@ async function openBans(){const dlg=$('#bl'),ul=$('#bllist'),sub=$('#blsub');ul.
   li.append(w,t,k);ul.append(li)});count();
  clearInterval(blT);blT=setInterval(()=>ul.querySelectorAll('li').forEach(li=>li._tick&&li._tick()),1000)}
 $('#bl').addEventListener('close',()=>clearInterval(blT));$('#blx').onclick=()=>$('#bl').close();$('#banman').onclick=openBans;
+/* admin / founder: devices blocked from REACTING (kept in the ReactBlocks tab of the sheet, which can be edited there too) */
+const RB_ERR={devcode:'Enter a valid device code (letters and numbers only).',span:'Choose a valid date.',past:'That date has already passed.',founderlock:'This block was set by the founder: only the founder can change or lift it.'};
+const rbErr=c=>RB_ERR[c]||BAN_ERR[c]||errText(c);
+let RBT=0;
+async function openRb(){if(!ADM||ROLE!='founder')return;const dlg=$('#rb'),ul=$('#rblist'),sub=$('#rbsub');ul.replaceChildren();sub.textContent='Loading…';if(!dlg.open)dlg.showModal();
+ const r=await api({action:'rblist',key:ADK});if(!r.ok&&!r.demo){sub.textContent=rbErr(r.error);return}
+ const skew=(r.now||Date.now())-Date.now(),count=()=>{const n=ul.children.length;sub.textContent=n?n+(n==1?' device is':' devices are')+' blocked from reacting.':'No device is blocked from reacting.'};
+ (r.blocks||[]).forEach(b=>{const li=el('li','bl-r'),w=el('div','bl-w'),t=el('span','bl-t'),k=el('button','btn g bl-lift','UNBLOCK');k.type='button';
+  const cb=el('b','rb-c',b.dev);cb.dir='ltr';w.append(cb);if(b.note){const x=el('span','bl-x',b.note);x.dir='auto';w.append(x)}
+  if(b.locked)k.disabled=true;
+  li._tick=()=>{t.textContent=b.until?fmtSpan(spanOf(Date.now()+skew,b.until),'en',false)+' left':'For ever · دائم'};li._tick();
+  k.onclick=async()=>{if(k.disabled)return;k.disabled=true;
+   if(!await ask('Unblock reactions? · رفع الحظر؟',b.dev+'\n\nThis device will be able to react again right away.\nسيتمكن هذا الجهاز من التفاعل مرة أخرى فورًا.','UNBLOCK','CANCEL')){k.disabled=false;return}
+   const x=await api({action:'rbdel',key:ADK,dev:b.dev});if(!x.ok&&!x.demo){k.disabled=false;return toast(rbErr(x.error))}li.remove();count();toast('Unblocked.')};
+  li.append(w,t,k);ul.append(li)});count();
+ clearInterval(RBT);RBT=setInterval(()=>ul.querySelectorAll('li').forEach(li=>li._tick&&li._tick()),1000)}
+$('#rb').addEventListener('close',()=>clearInterval(RBT));$('#rbx').onclick=()=>$('#rb').close();$('#rbman').onclick=openRb;
+$('#rbadd').onclick=async()=>{const btn=$('#rbadd'),dev=$('#rbdev').value.replace(/\s+/g,'');if(!dev)return toast(RB_ERR.devcode);btn.disabled=true;
+ const r=await api({action:'rbadd',key:ADK,dev:dev,note:$('#rbnote').value.trim(),until:$('#rbuntil').value});btn.disabled=false;
+ if(!r.ok&&!r.demo)return toast(rbErr(r.error));
+ $('#rbdev').value='';$('#rbnote').value='';$('#rbuntil').value='';toast('Blocked from reacting. Its reactions were removed.',5000);openRb()};
 async function del(type,id){const what=type=='photo'?'photo':type=='note'?'post':'message';
  if(!await ask('Delete this '+what+'?','It disappears for everyone'+(type=='message'?'.':', along with its comments and loves.')))return;
  const r=await api({action:'delete',type,id,key:ADK});if(!r.ok){toast('Not deleted. Check the admin key.');return}
@@ -1047,7 +1069,7 @@ async function adminInit(){const want=location.hash=='#founder'?'founder':locati
  if(want&&!k)k=prompt(want=='founder'?'Founder key':'Admin key')||'';if(!k)return;
  const r=await api({action:'auth',key:k});
  if(r.ok||r.demo){ADM=true;ADK=k;ROLE=r.role||want||'admin';MLOCK=!!r.locked;MHIDE=!!r.hidden;AHIDE=!!r.ahide;try{sessionStorage.setItem('adk',k);sessionStorage.setItem('adr',ROLE)}catch(e){}
-  document.body.classList.add('adm');document.body.classList.toggle('founder',ROLE=='founder');msgForm();loadHid();
+  document.body.classList.add('adm');document.body.classList.toggle('founder',ROLE=='founder');{const rbm=$('#rbman');if(rbm)rbm.hidden=ROLE!='founder'}msgForm();loadHid();
   toast(r.demo?'Staff mode (demo: connect the Backend link).':ROLE=='founder'?'Founder mode is on.':'Admin mode is on.')}
  else{try{sessionStorage.removeItem('adk');sessionStorage.removeItem('adr')}catch(e){}toast(r.error=='unset'?'Change ADMIN_KEY / FOUNDER_KEY in Code.gs first.':'Key not accepted.')}}
 adminInit();

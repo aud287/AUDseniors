@@ -1641,3 +1641,10 @@ dialog.vw.cine .rl-media,dialog.vw.cine .rl-slide{background:transparent}      /
 .fe-pv{display:flex;align-items:center;gap:14px}
 .fe-pv img{flex:none;width:110px;height:110px;object-fit:contain;border-radius:12px;border:1px solid #8f244033;background:repeating-conic-gradient(#e8e0d4 0 25%,#fff 0 50%) 0 0/16px 16px}
 .fe-pr{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.fe-pr small{font-size:12px;opacity:.75}.fe-pr small.bad{color:#b3261e;opacity:1}
+
+/* reaction blocks (admin / founder) */
+.rb-f{display:flex;flex-direction:column;gap:8px;margin:0 0 14px}
+#rbdev,#rbnote,#rbuntil{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #8f244033;border-radius:12px;background:#fff;color:var(--ink);font:500 14px/1.5 'DM Sans',var(--ar),sans-serif}
+#rbdev{font-family:ui-monospace,Consolas,monospace;letter-spacing:.3px}
+.rb-f .fe-l{margin:4px 0 0}
+.bl-w b.rb-c{font-family:ui-monospace,Consolas,monospace;font-size:13px;letter-spacing:.3px}
